@@ -135,6 +135,10 @@ export const tryPlaceSingleAt = ({
 };
 
 // Gán trực tiếp (đôi ưu tiên → đơn) cho một GV trong 1 buổi (sessionArray)
+// Gán trực tiếp theo từng lớp:
+// - Ưu tiên xếp tiết đôi.
+// - Nếu không xếp được tiết đôi thì ưu tiên các tiết đơn liền nhau.
+// - Xếp hết số tiết có thể của một lớp trước khi chuyển sang lớp khác.
 export const fillSessionForGV = ({
   gv,
   lopList,
@@ -147,77 +151,277 @@ export const fillSessionForGV = ({
   allowedSessions
 }) => {
   const gvId = gv.id;
+  const subject = "Tiếng Anh";
 
   for (const day of days) {
     for (const session of allowedSessions) {
       if (gv.offTimes?.[day]?.[session]) continue;
 
-      const sessionArray = tkb[gvId][day][session];
+      const sessionArray = tkb[gvId]?.[day]?.[session];
       if (!Array.isArray(sessionArray)) continue;
 
-      // 🔀 Xáo trộn lại danh sách lớp còn tiết trước mỗi buổi
-      const shuffledLopList = [...lopList]
-        .filter(lop => (remainingMap[lop] || 0) > 0)
-        .sort(() => Math.random() - 0.5);
-
-      // xếp đôi trước (scan left-to-right)
-      for (let i = 0; i < sessionArray.length - 1; i++) {
-        if (sessionArray[i] || sessionArray[i + 1]) continue;
-
-        for (const lop of shuffledLopList) {
-          if ((remainingMap[lop] || 0) < 2) continue;
-
-          const placed = tryPlaceDoubleAt({
-            tkb, globalSchedule, gvId, day, session, period: i, lop,
-            assignments, teachers
-          });
-
-          if (placed) {
-            remainingMap[lop] -= 2;
-            break;
+      // Lấy danh sách lớp còn tiết.
+      // Ưu tiên lớp còn nhiều tiết hơn, giữ thứ tự ban đầu nếu bằng nhau.
+      const orderedLops = lopList
+        .map((lop, index) => ({
+          lop,
+          index,
+          remaining: remainingMap[lop] || 0
+        }))
+        .filter(item => item.remaining > 0)
+        .sort((a, b) => {
+          if (b.remaining !== a.remaining) {
+            return b.remaining - a.remaining;
           }
-        }
-      }
+          return a.index - b.index;
+        })
+        .map(item => item.lop);
 
-      // xếp đơn
-      for (let i = 0; i < sessionArray.length; i++) {
-        if (sessionArray[i]) continue;
+      // QUAN TRỌNG:
+      // Duyệt lớp trước, không duyệt vị trí tiết trước.
+      for (const lop of orderedLops) {
+        let remaining = remainingMap[lop] || 0;
 
-        const candidates = shuffledLopList
-          .filter(lop => (remainingMap[lop] || 0) > 0)
-          .filter(lop => countClassInDay(tkb, gvId, day, lop) < 2)
-          .filter(lop => !violatesConstraints({
-            day, session, period: i, mon: "Tiếng Anh", lop, gv: { id: gvId }, tkb
-          }));
+        if (remaining <= 0) continue;
 
-        if (candidates.length === 0) continue;
+        // Không xếp quá 2 tiết/lớp/ngày.
+        const countInDay = countClassInDay(
+          tkb,
+          gvId,
+          day,
+          lop,
+          subject
+        );
 
-        const lop = candidates.sort((a, b) => remainingMap[b] - remainingMap[a])[0];
+        const dailyCapacity = Math.max(0, 2 - countInDay);
 
-        const placed = tryPlaceSingleAt({
-          tkb, globalSchedule, gvId, day, session, period: i, lop,
-          assignments, teachers
-        });
+        if (dailyCapacity <= 0) continue;
 
-        if (placed) {
-          remainingMap[lop] -= 1;
-        } else {
-          for (const l of shuffledLopList.filter(l => (remainingMap[l] || 0) > 0)) {
-            const success = trySwapAndAssign({
-              gv,
-              lop: l,
+        const canPlaceToday = Math.min(remaining, dailyCapacity);
+
+        if (canPlaceToday <= 0) continue;
+
+        // ------------------------------------------------
+        // 1. ƯU TIÊN XẾP TIẾT ĐÔI LIỀN NHAU
+        // ------------------------------------------------
+        if (canPlaceToday >= 2) {
+          let doublePlaced = false;
+
+          for (let i = 0; i < sessionArray.length - 1; i++) {
+            if (sessionArray[i] || sessionArray[i + 1]) continue;
+
+            const placed = tryPlaceDoubleAt({
+              tkb,
+              globalSchedule,
+              gvId,
               day,
               session,
               period: i,
-              newTkb: tkb,
-              globalSchedule,
+              lop,
+              subject,
               assignments,
-              gvList: teachers
+              teachers
             });
 
-            if (success) {
-              remainingMap[l] -= 1;
+            if (placed) {
+              remainingMap[lop] -= 2;
+              remaining -= 2;
+              doublePlaced = true;
               break;
+            }
+          }
+
+          if (doublePlaced) continue;
+        }
+
+        // ------------------------------------------------
+        // 2. NẾU KHÔNG XẾP ĐƯỢC TIẾT ĐÔI:
+        //    TÌM CÁC VỊ TRÍ LIỀN NHAU ĐỂ XẾP TIẾT ĐƠN
+        // ------------------------------------------------
+        if (remaining > 0) {
+          let placedSingle = false;
+
+          // Ưu tiên cặp vị trí liền nhau còn trống.
+          if (remaining >= 2 && canPlaceToday >= 2) {
+            for (let i = 0; i < sessionArray.length - 1; i++) {
+              if (sessionArray[i] || sessionArray[i + 1]) continue;
+
+              // Kiểm tra vị trí thứ nhất.
+              const firstValid = !violatesConstraints({
+                day,
+                session,
+                period: i,
+                mon: subject,
+                lop,
+                gv: { id: gvId },
+                tkb
+              });
+
+              if (!firstValid) continue;
+
+              const firstPlaced = tryPlaceSingleAt({
+                tkb,
+                globalSchedule,
+                gvId,
+                day,
+                session,
+                period: i,
+                lop,
+                subject,
+                assignments,
+                teachers
+              });
+
+              if (!firstPlaced) continue;
+
+              remainingMap[lop] -= 1;
+              remaining -= 1;
+
+              // Kiểm tra vị trí thứ hai sau khi đã xếp vị trí thứ nhất.
+              const secondValid = !sessionArray[i + 1] &&
+                countClassInDay(tkb, gvId, day, lop, subject) < 2 &&
+                !violatesConstraints({
+                  day,
+                  session,
+                  period: i + 1,
+                  mon: subject,
+                  lop,
+                  gv: { id: gvId },
+                  tkb
+                });
+
+              if (secondValid) {
+                const secondPlaced = tryPlaceSingleAt({
+                  tkb,
+                  globalSchedule,
+                  gvId,
+                  day,
+                  session,
+                  period: i + 1,
+                  lop,
+                  subject,
+                  assignments,
+                  teachers
+                });
+
+                if (secondPlaced) {
+                  remainingMap[lop] -= 1;
+                  remaining -= 1;
+                }
+              }
+
+              placedSingle = true;
+              break;
+            }
+          }
+
+          // ------------------------------------------------
+          // 3. XẾP CÁC TIẾT CÒN LẠI CỦA CHÍNH LỚP NÀY
+          // ------------------------------------------------
+          while (remaining > 0) {
+            if (countClassInDay(tkb, gvId, day, lop, subject) >= 2) {
+              break;
+            }
+
+            const emptyPositions = [];
+
+            for (let i = 0; i < sessionArray.length; i++) {
+              if (!sessionArray[i]) {
+                emptyPositions.push(i);
+              }
+            }
+
+            if (emptyPositions.length === 0) break;
+
+            // Tính điểm ưu tiên vị trí:
+            // - Liền kề tiết cùng lớp: ưu tiên cao nhất.
+            // - Gần tiết cùng lớp: ưu tiên tiếp theo.
+            // - Vị trí trống bất kỳ: ưu tiên sau cùng.
+            const existingPositions = [];
+
+            for (let i = 0; i < sessionArray.length; i++) {
+              const slot = sessionArray[i];
+
+              if (
+                slot?.subject === subject &&
+                slot?.class === lop &&
+                !slot.skip
+              ) {
+                existingPositions.push(i);
+              }
+            }
+
+            const rankedPositions = emptyPositions
+              .map(position => {
+                let distance = Infinity;
+
+                for (const existing of existingPositions) {
+                  distance = Math.min(
+                    distance,
+                    Math.abs(position - existing)
+                  );
+                }
+
+                return {
+                  position,
+                  distance
+                };
+              })
+              .sort((a, b) => a.distance - b.distance);
+
+            let placed = false;
+
+            for (const item of rankedPositions) {
+              const position = item.position;
+
+              const success = tryPlaceSingleAt({
+                tkb,
+                globalSchedule,
+                gvId,
+                day,
+                session,
+                period: position,
+                lop,
+                subject,
+                assignments,
+                teachers
+              });
+
+              if (success) {
+                remainingMap[lop] -= 1;
+                remaining -= 1;
+                placed = true;
+                break;
+              }
+            }
+
+            if (!placed) break;
+          }
+
+          // ------------------------------------------------
+          // 4. THỬ HOÁN ĐỔI NẾU KHÔNG CÒN VỊ TRÍ TRỐNG
+          // ------------------------------------------------
+          if (remaining > 0 && !placedSingle) {
+            for (let i = 0; i < sessionArray.length; i++) {
+              if (sessionArray[i]) continue;
+
+              const success = trySwapAndAssign({
+                gv,
+                lop,
+                day,
+                session,
+                period: i,
+                newTkb: tkb,
+                globalSchedule,
+                assignments,
+                gvList: teachers
+              });
+
+              if (success) {
+                remainingMap[lop] -= 1;
+                remaining -= 1;
+                break;
+              }
             }
           }
         }
@@ -491,7 +695,7 @@ export const finalFillMissingPeriods = ({
             if (!slot) {
               const countInDay = [...newTkb[gv.id][day].morning, ...newTkb[gv.id][day].afternoon]
                 .filter(t => t?.subject === "Tiếng Anh" && t?.class === lop).length;
-              if (countInDay >= 3) continue;
+              if (countInDay >= 1) continue;
 
               if (!violatesConstraints({ day, session, period: i, mon: "Tiếng Anh", lop, gv, tkb: newTkb })) {
                 assignToSlot(newTkb, globalSchedule, gv.id, lop, "Tiếng Anh", { day, session, period: i }, false, assignments, gvList);

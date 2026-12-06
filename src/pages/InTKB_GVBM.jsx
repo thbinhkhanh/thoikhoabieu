@@ -12,448 +12,715 @@ import {
   TableCell,
   TableBody,
   TableContainer,
-  IconButton,
-  Tooltip
 } from "@mui/material";
+
 import { db } from "../firebase";
-import { LocalizationProvider, DatePicker } from "@mui/x-date-pickers";
+import {
+  doc,
+  getDoc,
+  updateDoc,
+  collection,
+  getDocs,
+} from "firebase/firestore";
+
+import {
+  LocalizationProvider,
+  DatePicker,
+} from "@mui/x-date-pickers";
+
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import dayjs from "dayjs";
 import "dayjs/locale/vi";
-import { doc, getDoc, updateDoc, collection, getDocs } from "firebase/firestore";
-import PrintIcon from "@mui/icons-material/Print";
-import FileDownloadIcon from '@mui/icons-material/FileDownload';
+
 import { printTeachersTKB } from "../utils/printTKB_GVBM";
 import { exportAllTeachersToExcel } from "../utils/exportAllToExcel_GVBM.js";
+
 import { useGVBM } from "../contexts/ContextGVBM";
 import { useSchedule } from "../contexts/ScheduleContext";
 
 const days = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"];
-const periodsBySession = { SÁNG: [1, 2, 3, 4, 5], CHIỀU: [1, 2, 3, 4] };
 
-//export default function InKB_GVBM() {
-export default function InTKB_GVBM({ setPrintHandler, setExportHandler }) {
-  const { contextRows, setContextRows, allSchedules, setAllSchedules } = useGVBM();
+const periodsBySession = {
+  SÁNG: [1, 2, 3, 4, 5],
+  CHIỀU: [1, 2, 3, 4],
+};
+
+const EMPTY_SCHEDULE = {
+  SÁNG: {
+    "Thứ 2": [],
+    "Thứ 3": [],
+    "Thứ 4": [],
+    "Thứ 5": [],
+    "Thứ 6": [],
+  },
+  CHIỀU: {
+    "Thứ 2": [],
+    "Thứ 3": [],
+    "Thứ 4": [],
+    "Thứ 5": [],
+    "Thứ 6": [],
+  },
+};
+
+export default function InTKB_GVBM({
+  setPrintHandler,
+  setExportHandler,
+}) {
+  const {
+    contextRows,
+    setContextRows,
+    allSchedules,
+  } = useGVBM();
+
+  const {
+    tkbAllTeachers,
+    currentDocId,
+  } = useSchedule();
+
   const [selectedGV, setSelectedGV] = useState("");
   const [selectedMon, setSelectedMon] = useState("");
   const [ngayApDung, setNgayApDung] = useState(dayjs());
-  const [scheduleGVBM, setScheduleGVBM] = useState({
-    SÁNG: { "Thứ 2": [], "Thứ 3": [], "Thứ 4": [], "Thứ 5": [], "Thứ 6": [] },
-    CHIỀU: { "Thứ 2": [], "Thứ 3": [], "Thứ 4": [], "Thứ 5": [], "Thứ 6": [] },
-  });
+
+  const [scheduleGVBM, setScheduleGVBM] = useState(EMPTY_SCHEDULE);
+
   const [teachersList, setTeachersList] = useState([]);
 
-  const { teachers, tkbAllTeachers, selectedFileId, currentDocId, assignments, phanCongGVs } = useSchedule();
+  // Cache phân công của tất cả giáo viên
+  const [assignmentCache, setAssignmentCache] = useState({});
 
-  //const [gvSummary, setGvSummary] = useState({});
+  // Phân công của giáo viên đang chọn
+  const [teacherAssignment, setTeacherAssignment] = useState(null);
 
-  const normalizeName = (name) =>
-    name
+  // =====================================================
+  // CHUẨN HÓA TÊN GIÁO VIÊN
+  // =====================================================
+
+  const normalizeName = (name = "") =>
+    String(name)
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
-      .replace(/\s+/g, "_");
+      .replace(/\s+/g, "_")
+      .trim();
 
-  // useEffect chỉ để load danh sách GV
-  useEffect(() => { 
+  // =====================================================
+  // CHUẨN HÓA TÊN MÔN
+  // =====================================================
+
+  const normalizeSubject = (subject = "") =>
+    String(subject)
+      .normalize("NFC")
+      .trim()
+      .toUpperCase();
+
+  // =====================================================
+  // ĐỊNH DẠNG TÊN MÔN HỌC
+  // =====================================================
+
+  const formatSubjectName = (subject = "") => {
+    const specialNames = ["HĐTN", "TNXH", "GDTC"];
+
+    return String(subject)
+      .trim()
+      .split(/\s*,\s*/)
+      .map((item) => {
+        const upper = item.toLocaleUpperCase("vi-VN");
+
+        if (specialNames.includes(upper)) {
+          return upper;
+        }
+
+        const words = item
+          .toLocaleLowerCase("vi-VN")
+          .split(/\s+/);
+
+        return words
+          .map((word, index) =>
+            index === 0
+              ? word.charAt(0).toLocaleUpperCase("vi-VN") +
+                word.slice(1)
+              : word
+          )
+          .join(" ");
+      })
+      .join(", ");
+  };
+
+  // =====================================================
+  // LẤY VIẾT TẮT MÔN
+  // =====================================================
+
+  const getSubjectAbbreviation = (subject, assignment) => {
+    const subjectKey = normalizeSubject(subject);
+
+    // Quy định riêng
+    const specialMapping = {
+      TNXH: "TNXH",
+      HĐTN: "HĐTN",
+      "TIN HỌC": "",
+    };
+
+    if (
+      Object.prototype.hasOwnProperty.call(
+        specialMapping,
+        subjectKey
+      )
+    ) {
+      return specialMapping[subjectKey];
+    }
+
+    // Ưu tiên viết tắt từ Firestore
+    const vietTatMon = assignment?.vietTatMon || {};
+
+    const matchedKey = Object.keys(vietTatMon).find(
+      (key) => normalizeSubject(key) === subjectKey
+    );
+
+    if (matchedKey && vietTatMon[matchedKey]) {
+      return vietTatMon[matchedKey];
+    }
+
+    // Dự phòng
+    const mapping = {
+      "CÔNG NGHỆ": "CN",
+      "ÂM NHẠC": "AN",
+      "MĨ THUẬT": "MT",
+      "MỸ THUẬT": "MT",
+      "ĐẠO ĐỨC": "ĐĐ",
+      "THỂ DỤC": "TD",
+    };
+
+    return mapping[subjectKey] || subject;
+  };
+
+  // =====================================================
+  // ĐỊNH DẠNG LỚP + MÔN
+  // =====================================================
+
+  const formatClassSubject = (cell, assignment) => {
+    if (!cell) return "";
+
+    const lop = String(
+      cell.class || cell.lop || cell.className || ""
+    ).trim();
+
+    const subject = String(cell.subject || "").trim();
+
+    if (!lop) return "";
+
+    // Nếu lớp đã có hậu tố thì giữ nguyên
+    if (/\(.+\)$/.test(lop)) return lop;
+
+    // Lấy danh sách môn từ cache phân công
+    const monDay = Array.isArray(assignment?.monDay)
+      ? assignment.monDay
+      : [];
+
+    // Chỉ dạy một môn thì không thêm hậu tố
+    if (monDay.length <= 1) {
+      return lop;
+    }
+
+    if (!subject) return lop;
+
+    const abbreviation = getSubjectAbbreviation(
+      subject,
+      assignment
+    );
+
+    return abbreviation
+      ? `${lop} (${abbreviation})`
+      : lop;
+  };
+
+  // =====================================================
+  // ĐỊNH DẠNG MÔN CHO BẢN IN VÀ EXCEL
+  // =====================================================
+
+  const getDisplaySubject = (subject, assignment) => {
+    const monDay = Array.isArray(assignment?.monDay)
+      ? assignment.monDay
+      : [];
+
+    if (monDay.length <= 1 || !subject) {
+      return "";
+    }
+
+    return getSubjectAbbreviation(subject, assignment);
+  };
+
+  // =====================================================
+  // TẢI DANH SÁCH GIÁO VIÊN VÀ CACHE PHÂN CÔNG
+  // =====================================================
+
+  useEffect(() => {
+    let cancelled = false;
+
     const fetchTeachers = async () => {
       try {
-        const snapshot = await getDocs(collection(db, "GVBM_2025-2026"));
-        const gvList = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          hoTen: doc.data().hoTen,
-          monDay: doc.data().monDay || [],
+        // Đọc danh sách giáo viên
+        const snapshot = await getDocs(
+          collection(db, "GVBM_2025-2026")
+        );
+
+        if (cancelled) return;
+
+        const gvList = snapshot.docs.map((item) => ({
+          id: item.id,
+          hoTen: item.data().hoTen,
+          monDay: item.data().monDay || [],
         }));
+
         setContextRows(gvList);
 
-        // sort theo tên cuối
+        // Sắp xếp tên giáo viên
         const sortedNames = gvList
-          .map((d) => d.hoTen)
+          .map((item) => item.hoTen)
+          .filter(Boolean)
           .sort((a, b) => {
             const getLastName = (fullName) =>
-              fullName.trim().split(" ").slice(-1)[0].toLowerCase();
-            return getLastName(a).localeCompare(getLastName(b));
+              fullName.trim().split(" ").slice(-1)[0];
+
+            return getLastName(a).localeCompare(
+              getLastName(b),
+              "vi"
+            );
           });
 
         setTeachersList(sortedNames);
 
-        // chọn GV đầu tiên trong danh sách đã sort
         if (sortedNames.length > 0) {
           setSelectedGV(sortedNames[0]);
         }
 
-        //console.log("✅ GV từ Firestore:", gvList);
-      } catch (err) {
-        console.error("❌ Lỗi lấy GV:", err);
+        // =================================================
+        // TẢI PHÂN CÔNG TẤT CẢ GIÁO VIÊN MỘT LẦN
+        // =================================================
+
+        const entries = await Promise.all(
+          gvList
+            .filter((gv) => gv.hoTen)
+            .map(async (gv) => {
+              const teacherId = normalizeName(gv.hoTen);
+
+              try {
+                const assignmentSnapshot = await getDoc(
+                  doc(
+                    db,
+                    "PHANCONG_2025-2026",
+                    teacherId
+                  )
+                );
+
+                return [
+                  teacherId,
+                  assignmentSnapshot.exists()
+                    ? assignmentSnapshot.data()
+                    : null,
+                ];
+              } catch (error) {
+                console.error(
+                  "Lỗi tải phân công:",
+                  gv.hoTen,
+                  error
+                );
+
+                return [teacherId, null];
+              }
+            })
+        );
+
+        if (!cancelled) {
+          setAssignmentCache(
+            Object.fromEntries(entries)
+          );
+        }
+      } catch (error) {
+        console.error(
+          "Lỗi lấy danh sách giáo viên:",
+          error
+        );
       }
     };
 
     fetchTeachers();
-  }, []);
 
-  // --- Khi chọn GV ---
+    return () => {
+      cancelled = true;
+    };
+  }, [setContextRows]);
+
+  // =====================================================
+  // KHI CHỌN GIÁO VIÊN
+  // LẤY PHÂN CÔNG TỪ CACHE VÀ TKB TỪ CONTEXT
+  // =====================================================
+
   useEffect(() => {
-    if (!selectedGV || !currentDocId) return;
+    if (!selectedGV) {
+      setTeacherAssignment(null);
+      setSelectedMon("");
+      setScheduleGVBM(EMPTY_SCHEDULE);
+      return;
+    }
 
-    // tìm thông tin GV theo tên
-    const gv = contextRows.find((g) => g.hoTen === selectedGV);
-    setSelectedMon(gv ? (gv.monDay || []).join(", ") : "");
-
-    // normalize tên GV thành key
     const key = normalizeName(selectedGV);
-    const raw = tkbAllTeachers?.[currentDocId]?.[key];
+
+    // Lấy phân công từ cache, không đọc Firestore
+    const assignment = assignmentCache[key] || null;
+
+    setTeacherAssignment(assignment);
+
+    const monDay = Array.isArray(assignment?.monDay)
+      ? assignment.monDay
+      : [];
+
+    setSelectedMon(monDay.join(", "));
+
+    // Lấy thời khóa biểu từ context
+    const raw =
+      tkbAllTeachers?.[currentDocId]?.[key];
 
     if (raw) {
-      // chuẩn hóa format thành {SÁNG: {...}, CHIỀU: {...}}
-      const fixed = { SÁNG: {}, CHIỀU: {} };
+      const fixed = {
+        SÁNG: {},
+        CHIỀU: {},
+      };
 
-      Object.keys(raw).forEach((day) => {
-        fixed.SÁNG[day] = raw[day].morning || [];
-        fixed.CHIỀU[day] = raw[day].afternoon || [];
+      days.forEach((day) => {
+        fixed.SÁNG[day] =
+          raw[day]?.morning || [];
+
+        fixed.CHIỀU[day] =
+          raw[day]?.afternoon || [];
       });
 
       setScheduleGVBM(fixed);
-      //console.log("📅 TKB chuẩn hóa (context) của GV", selectedGV, ":", fixed);
     } else {
-      console.warn("⚠️ Không tìm thấy TKB trong context cho GV:", selectedGV);
-      setScheduleGVBM({
-        SÁNG: { "Thứ 2": [], "Thứ 3": [], "Thứ 4": [], "Thứ 5": [], "Thứ 6": [] },
-        CHIỀU: { "Thứ 2": [], "Thứ 3": [], "Thứ 4": [], "Thứ 5": [], "Thứ 6": [] },
-      });
+      setScheduleGVBM(EMPTY_SCHEDULE);
     }
-  }, [selectedGV, contextRows, tkbAllTeachers, currentDocId]);
+  }, [
+    selectedGV,
+    assignmentCache,
+    tkbAllTeachers,
+    currentDocId,
+  ]);
 
-  // --- Lấy ngày áp dụng ---
+  // =====================================================
+  // LẤY NGÀY ÁP DỤNG
+  // =====================================================
+
   useEffect(() => {
     const fetchNgayApDung = async () => {
       try {
         const docRef = doc(db, "THONGTIN", "INFO");
+
         const docSnap = await getDoc(docRef);
+
         if (docSnap.exists()) {
           const ngay = docSnap.data().ngayApDung
-            ? dayjs(docSnap.data().ngayApDung, "YYYY/MM/DD")
+            ? dayjs(
+                docSnap.data().ngayApDung,
+                "YYYY/MM/DD"
+              )
             : null;
+
           setNgayApDung(ngay);
         }
-      } catch (err) {
-        console.error("❌ Lỗi fetch ngày áp dụng:", err);
+      } catch (error) {
+        console.error(
+          "Lỗi lấy ngày áp dụng:",
+          error
+        );
       }
     };
+
     fetchNgayApDung();
   }, []);
 
+  // =====================================================
+  // TÍNH TỔNG SỐ TIẾT
+  // =====================================================
+
   const tinhTongTiet = () => {
     let total = 0;
+
     ["SÁNG", "CHIỀU"].forEach((session) => {
       days.forEach((day) => {
         const arr = scheduleGVBM[session]?.[day];
+
         if (Array.isArray(arr)) {
           total += arr.filter(
-            (t) => t && ((t.class && t.class.trim() !== "") || (t.subject && t.subject.trim() !== ""))
+            (item) =>
+              item &&
+              (
+                (item.class &&
+                  item.class.trim() !== "") ||
+                (item.subject &&
+                  item.subject.trim() !== "")
+              )
           ).length;
         }
       });
     });
+
     return total;
   };
 
-  const convertScheduleToTKBFormat = (schedule) => {
-    const result = {};
-    days.forEach((day) => {
-      result[day] = { SÁNG: [], CHIỀU: [] };
-      ["SÁNG", "CHIỀU"].forEach((session) => {
-        result[day][session] = (schedule?.[session]?.[day] || []).map((str) => {
-          if (!str) return null;
-          const match = str.match(/^(.+?)\s*(?:\((.+?)\))?$/);
-          return {
-            class: (match?.[1] || "").trim(),
-            subject: (match?.[2] || "").trim(),
+  // =====================================================
+  // TẠO DỮ LIỆU CHO BẢN IN VÀ EXCEL
+  // SỬ DỤNG CACHE, KHÔNG ĐỌC LẠI FIRESTORE
+  // =====================================================
+
+  const createAllTeachersData = async () => {
+    const gvList = (contextRows || []).map((gvData) => {
+      const key = normalizeName(gvData.hoTen);
+
+      const raw =
+        tkbAllTeachers?.[currentDocId]?.[key];
+
+      // Lấy phân công từ cache
+      const assignment =
+        assignmentCache[key] || null;
+
+      const monList = Array.isArray(assignment?.monDay)
+        ? assignment.monDay
+        : [];
+
+      const tkbForOutput = {};
+
+      if (raw) {
+        Object.keys(raw).forEach((day) => {
+          const convertItems = (items) =>
+            (items || [])
+              .filter(Boolean)
+              .map((item, index) => {
+                const lop =
+                  item?.class ||
+                  item?.lop ||
+                  item?.className ||
+                  "";
+
+                const subject = item?.subject || "";
+
+                const displaySubject = getDisplaySubject(
+                  subject,
+                  assignment
+                );
+
+                return {
+                  class: lop,
+                  subject: displaySubject,
+                  tiet:
+                    item?.period ||
+                    item?.tiet ||
+                    index + 1,
+                  gio: item?.gio || "",
+                };
+              });
+
+          tkbForOutput[day] = {
+            SÁNG: convertItems(raw[day]?.morning),
+            CHIỀU: convertItems(raw[day]?.afternoon),
           };
         });
-      });
-    });
-    return result;
-  };
-
-
-  // --- In toàn bộ GV ---
-const handlePrint = () => {
-  const gvList = contextRows.map((gvData) => {
-    const key = normalizeName(gvData.hoTen);
-    const raw = tkbAllTeachers?.[currentDocId]?.[key];
-    const monList = gvData.monDay || [];
-    const isMulti = monList.length > 1;
-
-    const tkbForPrint = {};
-
-    if (raw) {
-      Object.keys(raw).forEach((day) => {
-        tkbForPrint[day] = {
-          SÁNG: (raw[day]?.morning || []).filter(Boolean).map((item) => {
-            const lop = item?.class || item?.lop || item?.className || "";
-            const subject = item?.subject || "";
-
-            let displaySubject = "";
-            if (isMulti && subject.toLowerCase() !== "tin học") {
-              const lower = subject.toLowerCase();
-              if (lower.includes("công nghệ")) displaySubject = "CN";
-              else if (lower.includes("âm nhạc")) displaySubject = "AN";
-              else if (lower.includes("mĩ thuật") || lower.includes("mỹ thuật")) displaySubject = "MT";
-              else if (lower.includes("đạo đức")) displaySubject = "ĐĐ";
-              else if (lower.includes("thể dục")) displaySubject = "TD";
-              else displaySubject = subject;
-            }
-
-            return {
-              class: lop,
-              subject: displaySubject,
-              tiet: item?.period || item?.tiet || "",
-              gio: item?.gio || "",
-            };
-          }),
-          CHIỀU: (raw[day]?.afternoon || []).filter(Boolean).map((item) => {
-            const lop = item?.class || item?.lop || item?.className || "";
-            const subject = item?.subject || "";
-
-            let displaySubject = "";
-            if (isMulti && subject.toLowerCase() !== "tin học") {
-              const lower = subject.toLowerCase();
-              if (lower.includes("công nghệ")) displaySubject = "CN";
-              else if (lower.includes("âm nhạc")) displaySubject = "AN";
-              else if (lower.includes("mĩ thuật") || lower.includes("mỹ thuật")) displaySubject = "MT";
-              else if (lower.includes("đạo đức")) displaySubject = "ĐĐ";
-              else if (lower.includes("thể dục")) displaySubject = "TD";
-              else displaySubject = subject;
-            }
-
-            return {
-              class: lop,
-              subject: displaySubject,
-              tiet: item?.period || item?.tiet || "",
-              gio: item?.gio || "",
-            };
-          }),
-        };
-      });
-    } else {
-      ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"].forEach((day) => {
-        tkbForPrint[day] = { SÁNG: [], CHIỀU: [] };
-      });
-    }
-
-    return {
-      name: gvData.hoTen,
-      tenMon: monList.join(", "),
-      tkbData: tkbForPrint,
-    };
-  });
-
-  // Giữ cùng quy tắc sắp xếp như Excel
-  gvList.sort((a, b) => {
-    const subjA = (a.tenMon.split(",")[0] || "").trim();
-    const subjB = (b.tenMon.split(",")[0] || "").trim();
-    const cmpSubj = subjA.localeCompare(subjB, "vi", { sensitivity: "base" });
-    if (cmpSubj !== 0) return cmpSubj;
-
-    const lastName = (full) => {
-      const parts = full.trim().split(" ");
-      return parts[parts.length - 1];
-    };
-    return lastName(a.name).localeCompare(lastName(b.name), "vi", { sensitivity: "base" });
-  });
-
-  printTeachersTKB(gvList);
-};
-
-const printHandler = () => {
-  const isClassName = (s) => /^\d+\.\d+$/.test(String(s || "").trim());
-
-  const gvList = (contextRows || [])
-    .filter(r => isClassName(r.lop))
-    .map(gvData => {
-      const lopName = String(gvData.lop || "").trim();
-
-      const schedule = allSchedules?.[lopName]?.schedule || {
-        SÁNG: days.reduce((acc, d) => ({ ...acc, [d]: Array(periodsBySession.SÁNG.length).fill("") }), {}),
-        CHIỀU: days.reduce((acc, d) => ({ ...acc, [d]: Array(periodsBySession.CHIỀU.length).fill("") }), {}),
-      };
-
-      const tkbForPrint = {};
-      days.forEach(day => {
-        tkbForPrint[day] = {
-          SÁNG: schedule.SÁNG[day].map(s => ({ subject: s || "" })),
-          CHIỀU: schedule.CHIỀU[day].map(s => ({ subject: s || "" })),
-        };
-      });
+      } else {
+        days.forEach((day) => {
+          tkbForOutput[day] = {
+            SÁNG: [],
+            CHIỀU: [],
+          };
+        });
+      }
 
       return {
         name: gvData.hoTen,
-        tenLop: lopName,
-        tkbData: tkbForPrint,
+        tenMon: monList.join(", "),
+        tkbData: tkbForOutput,
       };
     });
 
-  printTeachersTKB(gvList);
-};
+    // Sắp xếp theo môn học, sau đó theo tên giáo viên
+    gvList.sort((a, b) => {
+      const subjA = (a.tenMon.split(",")[0] || "").trim();
+      const subjB = (b.tenMon.split(",")[0] || "").trim();
 
-// Gán nút In
-useEffect(() => {
-  if (setPrintHandler) {
-    setPrintHandler(() => handlePrint);
-  }
-}, [setPrintHandler]);
+      const cmpSubj = subjA.localeCompare(
+        subjB,
+        "vi",
+        { sensitivity: "base" }
+      );
 
-// Gán nút Tải về
-useEffect(() => {
-  if (setExportHandler) {
-    setExportHandler(() => handleToExcel);
-  }
-}, [setExportHandler]);
+      if (cmpSubj !== 0) return cmpSubj;
 
-const formatClassSubject = (cell, selectedMon) => {
-  if (!cell) return "";
-  const { class: lop, subject } = cell;
-  if (!lop) return "";
+      const lastName = (fullName) => {
+        const parts = fullName.trim().split(" ");
+        return parts[parts.length - 1];
+      };
 
-  const monList = selectedMon.split(",").map((s) => s.trim());
-  const isMulti = monList.length > 1;
+      return lastName(a.name).localeCompare(
+        lastName(b.name),
+        "vi",
+        { sensitivity: "base" }
+      );
+    });
 
-  if (!isMulti) return lop; // GV chỉ dạy 1 môn → không thêm hậu tố
-  if (!subject || subject.trim() === "") return lop; // ✅ Nếu không có môn → chỉ hiển thị lớp
-  if (subject.toLowerCase().includes("tin học")) return lop;
+    return gvList;
+  };
 
-  const lower = subject.toLowerCase();
-  if (lower.includes("công nghệ")) return `${lop} (CN)`;
-  if (lower.includes("âm nhạc")) return `${lop} (AN)`;
-  if (lower.includes("mĩ thuật") || lower.includes("mỹ thuật")) return `${lop} (MT)`;
-  if (lower.includes("đạo đức")) return `${lop} (ĐĐ)`;
-  if (lower.includes("thể dục")) return `${lop} (TD)`;
+  // =====================================================
+  // IN TOÀN BỘ GIÁO VIÊN
+  // =====================================================
 
-  return `${lop} (${subject})`; // fallback giữ nguyên
-};
+  const handlePrint = async () => {
+    try {
+      const gvList = await createAllTeachersData();
 
-const formatClassSubject1 = (cell, selectedMon) => {
-  if (!cell) return "";
-  const { class: lop, subject } = cell;
-  if (!lop) return "";
+      printTeachersTKB(gvList);
+    } catch (error) {
+      console.error(
+        "Lỗi tạo dữ liệu in TKB:",
+        error
+      );
+    }
+  };
 
-  const monList = selectedMon.split(",").map((s) => s.trim());
-  const isMulti = monList.length > 1;
+  // =====================================================
+  // XUẤT EXCEL TOÀN BỘ GIÁO VIÊN
+  // =====================================================
 
-  if (!isMulti) return lop; // GV chỉ dạy 1 môn → không thêm hậu tố
-  if (subject?.toLowerCase().includes("tin học")) return lop; // Tin học → bỏ hậu tố
+  const handleToExcel = async () => {
+    try {
+      const gvList = await createAllTeachersData();
 
-  const lower = subject.toLowerCase();
-  if (lower.includes("công nghệ")) return `${lop} (CN)`;
-  if (lower.includes("âm nhạc")) return `${lop} (AN)`;
-  if (lower.includes("mĩ thuật") || lower.includes("mỹ thuật")) return `${lop} (MT)`;
-  if (lower.includes("đạo đức")) return `${lop} (ĐĐ)`;
-  if (lower.includes("thể dục")) return `${lop} (TD)`;
+      exportAllTeachersToExcel(
+        gvList,
+        {},
+        "2025-2026",
+        "…",
+        "…",
+        ngayApDung
+      );
+    } catch (error) {
+      console.error(
+        "Lỗi xuất Excel TKB:",
+        error
+      );
+    }
+  };
 
-  return `${lop} (${subject})`; // fallback giữ nguyên
-};
+  // =====================================================
+  // IN TKB GVCN
+  // =====================================================
 
-// --- Xuất Excel toàn bộ GV ---
-const handleToExcel = () => {
-  const gvList = contextRows.map((gvData) => {
-    const key = normalizeName(gvData.hoTen);
-    const raw = tkbAllTeachers?.[currentDocId]?.[key];
-    const monList = gvData.monDay || [];
-    const isMulti = monList.length > 1;
+  const printHandler = () => {
+    const isClassName = (value) =>
+      /^\d+\.\d+$/.test(String(value || "").trim());
 
-    const tkbForExcel = {};
-    if (raw) {
-      Object.keys(raw).forEach((day) => {
-        tkbForExcel[day] = {
-          SÁNG: (raw[day]?.morning || []).filter(Boolean).map((item, idx) => {
-            const lop = item?.class || item?.lop || item?.className || "";
-            const subject = item?.subject || "";
-            let displaySubject = "";
+    const gvList = (contextRows || [])
+      .filter((item) => isClassName(item.lop))
+      .map((gvData) => {
+        const lopName = String(gvData.lop || "").trim();
 
-            if (isMulti && subject.toLowerCase() !== "tin học") {
-              const lower = subject.toLowerCase();
-              if (lower.includes("công nghệ")) displaySubject = "CN";
-              else if (lower.includes("âm nhạc")) displaySubject = "AN";
-              else if (lower.includes("mĩ thuật") || lower.includes("mỹ thuật")) displaySubject = "MT";
-              else if (lower.includes("đạo đức")) displaySubject = "ĐĐ";
-              else if (lower.includes("thể dục")) displaySubject = "TD";
-              else displaySubject = subject;
-            }
+        const schedule =
+          allSchedules?.[lopName]?.schedule || {
+            SÁNG: days.reduce(
+              (acc, day) => ({
+                ...acc,
+                [day]: Array(
+                  periodsBySession.SÁNG.length
+                ).fill(""),
+              }),
+              {}
+            ),
 
-            return {
-              class: lop,
-              subject: displaySubject,
-              tiet: item?.period || idx + 1,
-              gio: item?.gio || "",
-            };
-          }),
-          CHIỀU: (raw[day]?.afternoon || []).filter(Boolean).map((item, idx) => {
-            const lop = item?.class || item?.lop || item?.className || "";
-            const subject = item?.subject || "";
-            let displaySubject = "";
+            CHIỀU: days.reduce(
+              (acc, day) => ({
+                ...acc,
+                [day]: Array(
+                  periodsBySession.CHIỀU.length
+                ).fill(""),
+              }),
+              {}
+            ),
+          };
 
-            if (isMulti && subject.toLowerCase() !== "tin học") {
-              const lower = subject.toLowerCase();
-              if (lower.includes("công nghệ")) displaySubject = "CN";
-              else if (lower.includes("âm nhạc")) displaySubject = "AN";
-              else if (lower.includes("mĩ thuật") || lower.includes("mỹ thuật")) displaySubject = "MT";
-              else if (lower.includes("đạo đức")) displaySubject = "ĐĐ";
-              else if (lower.includes("thể dục")) displaySubject = "TD";
-              else displaySubject = subject;
-            }
+        const tkbForPrint = {};
 
-            return {
-              class: lop,
-              subject: displaySubject,
-              tiet: item?.period || idx + 1,
-              gio: item?.gio || "",
-            };
-          }),
+        days.forEach((day) => {
+          tkbForPrint[day] = {
+            SÁNG: (schedule.SÁNG[day] || []).map(
+              (subject) => ({
+                subject: subject || "",
+              })
+            ),
+
+            CHIỀU: (schedule.CHIỀU[day] || []).map(
+              (subject) => ({
+                subject: subject || "",
+              })
+            ),
+          };
+        });
+
+        return {
+          name: gvData.hoTen,
+          tenLop: lopName,
+          tkbData: tkbForPrint,
         };
       });
-    } else {
-      ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"].forEach((day) => {
-        tkbForExcel[day] = { SÁNG: [], CHIỀU: [] };
-      });
+
+    printTeachersTKB(gvList);
+  };
+
+  // =====================================================
+  // GÁN HÀM IN VÀO COMPONENT CHA
+  // =====================================================
+
+  useEffect(() => {
+    if (setPrintHandler) {
+      setPrintHandler(() => handlePrint);
     }
+  }, [
+    setPrintHandler,
+    contextRows,
+    tkbAllTeachers,
+    currentDocId,
+    assignmentCache,
+  ]);
 
-    return {
-      name: gvData.hoTen,
-      tenMon: monList.join(", "),
-      tkbData: tkbForExcel,
-    };
-  });
+  // =====================================================
+  // GÁN HÀM XUẤT EXCEL VÀO COMPONENT CHA
+  // =====================================================
 
-  // 👉 Giữ cùng quy tắc sắp xếp như handlePrint
-  gvList.sort((a, b) => {
-    const subjA = (a.tenMon.split(",")[0] || "").trim();
-    const subjB = (b.tenMon.split(",")[0] || "").trim();
-    const cmpSubj = subjA.localeCompare(subjB, "vi", { sensitivity: "base" });
-    if (cmpSubj !== 0) return cmpSubj;
+  useEffect(() => {
+    if (setExportHandler) {
+      setExportHandler(() => handleToExcel);
+    }
+  }, [
+    setExportHandler,
+    contextRows,
+    tkbAllTeachers,
+    currentDocId,
+    ngayApDung,
+    assignmentCache,
+  ]);
 
-    const lastName = (full) => {
-      const parts = full.trim().split(" ");
-      return parts[parts.length - 1];
-    };
-    return lastName(a.name).localeCompare(lastName(b.name), "vi", { sensitivity: "base" });
-  });
-
-  exportAllTeachersToExcel(
-    gvList,
-    {}, // vietTatMon
-    "2025-2026",
-    "…", // ubnd
-    "…", // truong
-    ngayApDung
-  );
-};
+  // =====================================================
+  // HIỂN THỊ BẢNG THỜI KHÓA BIỂU
+  // =====================================================
 
   const renderScheduleTable = (session) => {
     return (
       <Box sx={{ mb: 3 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: "bold", mb: 1 }}>
-          {session === "SÁNG" ? "Buổi sáng" : "Buổi chiều"}
+        <Typography
+          variant="subtitle1"
+          sx={{ fontWeight: "bold", mb: 1 }}
+        >
+          {session === "SÁNG"
+            ? "Buổi sáng"
+            : "Buổi chiều"}
         </Typography>
+
         <TableContainer component={Paper}>
           <Table size="small">
             <TableHead>
@@ -469,6 +736,7 @@ const handleToExcel = () => {
                 >
                   Tiết
                 </TableCell>
+
                 {days.map((day) => (
                   <TableCell
                     key={day}
@@ -485,22 +753,41 @@ const handleToExcel = () => {
                 ))}
               </TableRow>
             </TableHead>
+
             <TableBody>
-              {periodsBySession[session].map((period, idx) => (
-                <TableRow key={period} sx={{ height: 36 }}>
-                  <TableCell align="center" sx={{ padding: "4px" }}>
-                    {period}
-                  </TableCell>
-                  {days.map((day) => {
-                    const cell = scheduleGVBM[session]?.[day]?.[idx];
-                    return (
-                      <TableCell key={day} align="center" sx={{ padding: "4px" }}>
-                        {formatClassSubject(cell, selectedMon)}
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-              ))}
+              {periodsBySession[session].map(
+                (period, idx) => (
+                  <TableRow
+                    key={period}
+                    sx={{ height: 36 }}
+                  >
+                    <TableCell
+                      align="center"
+                      sx={{ padding: "4px" }}
+                    >
+                      {period}
+                    </TableCell>
+
+                    {days.map((day) => {
+                      const cell =
+                        scheduleGVBM[session]?.[day]?.[idx];
+
+                      return (
+                        <TableCell
+                          key={day}
+                          align="center"
+                          sx={{ padding: "4px" }}
+                        >
+                          {formatClassSubject(
+                            cell,
+                            teacherAssignment
+                          )}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                )
+              )}
             </TableBody>
           </Table>
         </TableContainer>
@@ -508,35 +795,37 @@ const handleToExcel = () => {
     );
   };
 
+  // =====================================================
+  // GIAO DIỆN
+  // =====================================================
 
   return (
-    <Box sx={{ px: { xs: 1, sm: 3 }, py: 4, bgcolor: "#e3f2fd", minHeight: "100vh" }}>
-      <Paper elevation={4} sx={{ maxWidth: 750, mx: "auto", p: 3, borderRadius: 3, position: "relative" }}>
-        {/* Header */}
-        <Box sx={{ position: "relative", mt: 1, mb: 4 }}>
-          {/* Nút In ở góc trên trái */}
-          {/*<Tooltip title="In">
-            <IconButton
-              onClick={handlePrint}
-              sx={{ position: "absolute", top: -14, left: -8, color: "black" }}
-              size="small"
-            >
-              <PrintIcon />
-            </IconButton>
-          </Tooltip>*/}
-
-          {/* Nút Xuất Excel ngay cạnh nút In */}
-          {/*<Tooltip title="Xuất Excel">
-            <IconButton
-              onClick={handleToExcel}
-              sx={{ position: "absolute", top: -14, left: 32, color: "green" }}
-              size="small"
-            >
-              <FileDownloadIcon />
-            </IconButton>
-          </Tooltip>*/}
-
-          {/* Tiêu đề căn giữa */}
+    <Box
+      sx={{
+        px: { xs: 1, sm: 3 },
+        py: 4,
+        bgcolor: "#e3f2fd",
+        minHeight: "100vh",
+      }}
+    >
+      <Paper
+        elevation={4}
+        sx={{
+          maxWidth: 750,
+          mx: "auto",
+          p: 3,
+          borderRadius: 3,
+          position: "relative",
+        }}
+      >
+        {/* Tiêu đề */}
+        <Box
+          sx={{
+            position: "relative",
+            mt: 1,
+            mb: 4,
+          }}
+        >
           <Typography
             variant="h5"
             align="center"
@@ -555,16 +844,24 @@ const handleToExcel = () => {
           sx={{
             mt: 4,
             mb: 4,
-            flexDirection: { xs: "column", sm: "row" }, // mobile cột, desktop hàng
+            flexDirection: {
+              xs: "column",
+              sm: "row",
+            },
           }}
         >
-          {/* Box chứa 2 ô GV và Môn học */}
           <Box
             sx={{
               display: "flex",
-              flexDirection: { xs: "column", sm: "row" },
+              flexDirection: {
+                xs: "column",
+                sm: "row",
+              },
               gap: 2,
-              width: { xs: "100%", sm: "auto" },
+              width: {
+                xs: "100%",
+                sm: "auto",
+              },
             }}
           >
             <TextField
@@ -572,11 +869,21 @@ const handleToExcel = () => {
               label="GV bộ môn"
               value={selectedGV}
               size="small"
-              onChange={(e) => setSelectedGV(e.target.value)}
-              sx={{ width: { xs: "100%", sm: 270 } }}
+              onChange={(event) =>
+                setSelectedGV(event.target.value)
+              }
+              sx={{
+                width: {
+                  xs: "100%",
+                  sm: 270,
+                },
+              }}
             >
               {teachersList.map((hoTen) => (
-                <MenuItem key={hoTen} value={hoTen}>
+                <MenuItem
+                  key={hoTen}
+                  value={hoTen}
+                >
                   {hoTen}
                 </MenuItem>
               ))}
@@ -584,45 +891,93 @@ const handleToExcel = () => {
 
             <TextField
               label="Môn học"
-              value={selectedMon}
+              value={formatSubjectName(selectedMon)}
               size="small"
-              InputProps={{ readOnly: true }}
-              sx={{ width: { xs: "100%", sm: 170 } }}
+              InputProps={{
+                readOnly: true,
+              }}
+              sx={{
+                width: {
+                  xs: "100%",
+                  sm: `${Math.max(
+                    formatSubjectName(selectedMon).length + 4,
+                    12
+                  )}ch`,
+                },
+                minWidth: 100,
+                maxWidth: "100%",
+              }}
             />
           </Box>
 
           {/* Tổng số tiết */}
           <Box
             sx={{
-              mt: { xs: 1, sm: 0 },
-              mb: { xs: -3, sm: 0 },
-              ml: { xs: 0, sm: "auto" }, // desktop đẩy sang phải
-              textAlign: "right",         // luôn căn phải
+              mt: {
+                xs: 1,
+                sm: 0,
+              },
+              mb: {
+                xs: -3,
+                sm: 0,
+              },
+              ml: {
+                xs: 0,
+                sm: "auto",
+              },
+              textAlign: "right",
             }}
           >
-            <Typography variant="body1" sx={{ color: "text.primary", fontWeight: "bold" }}>
+            <Typography
+              variant="body1"
+              sx={{
+                color: "text.primary",
+                fontWeight: "bold",
+              }}
+            >
               Tổng số tiết: {tinhTongTiet()}
             </Typography>
           </Box>
         </Grid>
 
-
         {renderScheduleTable("SÁNG")}
+
         {renderScheduleTable("CHIỀU")}
 
+        {/* Ngày áp dụng */}
         <Box sx={{ mt: 2, mb: 2 }}>
-          <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="vi">
+          <LocalizationProvider
+            dateAdapter={AdapterDayjs}
+            adapterLocale="vi"
+          >
             <DatePicker
               label="Ngày áp dụng"
               value={ngayApDung}
               onChange={async (newValue) => {
                 setNgayApDung(newValue);
+
                 if (newValue) {
-                  const docRef = doc(db, "THONGTIN", "INFO");
-                  await updateDoc(docRef, { ngayApDung: dayjs(newValue).format("YYYY/MM/DD") });
+                  const docRef = doc(
+                    db,
+                    "THONGTIN",
+                    "INFO"
+                  );
+
+                  await updateDoc(docRef, {
+                    ngayApDung: dayjs(newValue).format(
+                      "YYYY/MM/DD"
+                    ),
+                  });
                 }
               }}
-              slotProps={{ textField: { size: "small", sx: { maxWidth: "170px" } } }}
+              slotProps={{
+                textField: {
+                  size: "small",
+                  sx: {
+                    maxWidth: "170px",
+                  },
+                },
+              }}
             />
           </LocalizationProvider>
         </Box>

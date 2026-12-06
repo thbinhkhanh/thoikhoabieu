@@ -55,6 +55,13 @@ export const printTeachersTKB = async (gvList = [], vietTatMon = {}) => {
         .center { text-align: center; }
         .left { text-align: left; }
         .right { text-align: right; }
+
+        @page {
+          size: A4;
+          margin-top: 0.5in;
+          margin-left: 0.3in;
+          margin-right: 0.3in;
+        }
       </style>
     </head>
     <body>

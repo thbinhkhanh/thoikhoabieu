@@ -54,6 +54,13 @@ export const printTeachersTKB = async (gvList) => {
       .left { text-align: left; }
       .right { text-align: right; }
       .page { page-break-after: always; }
+
+      @page {
+        size: A4;
+        margin-top: 0.5in;
+        margin-left: 0.3in;
+        margin-right: 0.3in;
+      }
     </style>
   </head><body>`;
 

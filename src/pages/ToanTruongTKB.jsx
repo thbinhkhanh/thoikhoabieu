@@ -92,158 +92,246 @@ const {
   setCurrentDocId
 } = useContext(ScheduleContext);
 
+
 useEffect(() => {
   const fetchAllData = async () => {
-    //console.log("🚀 useEffect gọi fetchAllData với selectedDay =", selectedDay);
-    //console.log("📂 currentDocId =", currentDocId);
-    //console.log("📦 tkbAllTeachers =", tkbAllTeachers);
-    //console.log("🔍 cached =", tkbAllTeachers[currentDocId]?.[selectedDay]);
-
     setIsLoadingData(true);
     setLoadingProgressData(0);
 
-    // 🔄 Luôn lấy thông tin giáo viên từ PHANCONG
-    const snapshot = await getDocs(collection(db, "PHANCONG_2025-2026"));
-    const newTeachers = [];
-    const vietTatMonMapAll = {};
-    const teacherInfoMap = {};
+    try {
+      // 1. Lấy thông tin giáo viên từ PHANCONG
+      const snapshot = await getDocs(
+        collection(db, "PHANCONG_2025-2026")
+      );
 
-    snapshot.docs.forEach(docSnap => {
-      const data = docSnap.data() || {};
-      const id = docSnap.id;
-      const hoTen = data.hoTen || '';
-      const monDay = Array.isArray(data.monDay) ? data.monDay : [];
-      const phanCong = typeof data.phanCong === 'object' ? data.phanCong : {};
-      const vietTatMonMap = typeof data.vietTatMon === 'object' ? data.vietTatMon : {};
-      vietTatMonMapAll[id] = vietTatMonMap;
+      const newTeachers = [];
+      const vietTatMonMapAll = {};
+      const teacherInfoMap = {};
 
-      const classToSubjects = {};
-      Object.entries(phanCong).forEach(([mon, value]) => {
-        const abbr = vietTatMonMap[mon] || mon;
-        const pushToClass = (lop) => {
-          if (!classToSubjects[lop]) classToSubjects[lop] = [];
-          if (!classToSubjects[lop].some(s => s.mon === mon)) {
-            classToSubjects[lop].push({ mon, vietTatMon: abbr });
+      snapshot.docs.forEach(docSnap => {
+        const data = docSnap.data() || {};
+        const id = docSnap.id;
+        const hoTen = data.hoTen || "";
+        const monDay = Array.isArray(data.monDay)
+          ? data.monDay
+          : [];
+
+        const phanCong =
+          data.phanCong && typeof data.phanCong === "object"
+            ? data.phanCong
+            : {};
+
+        const vietTatMonMap =
+          data.vietTatMon && typeof data.vietTatMon === "object"
+            ? data.vietTatMon
+            : {};
+
+        vietTatMonMapAll[id] = vietTatMonMap;
+
+        const classToSubjects = {};
+
+        Object.entries(phanCong).forEach(([mon, value]) => {
+          const abbr = vietTatMonMap[mon] || mon;
+
+          const pushToClass = (lop) => {
+            if (!lop) return;
+
+            if (!classToSubjects[lop]) {
+              classToSubjects[lop] = [];
+            }
+
+            if (!classToSubjects[lop].some(s => s.mon === mon)) {
+              classToSubjects[lop].push({
+                mon,
+                vietTatMon: abbr
+              });
+            }
+          };
+
+          if (Array.isArray(value)) {
+            value.forEach(pushToClass);
+          } else if (value && typeof value === "object") {
+            Object.values(value).forEach(arr => {
+              if (Array.isArray(arr)) {
+                arr.forEach(pushToClass);
+              }
+            });
           }
+        });
+
+        const lopDay = Object.keys(classToSubjects);
+
+        const teacher = {
+          id,
+          name: hoTen,
+          monDay,
+          lopDay,
+          classToSubjects
         };
 
-        if (Array.isArray(value)) {
-          value.forEach(pushToClass);
-        } else if (value && typeof value === "object") {
-          Object.values(value).forEach(arr => {
-            if (Array.isArray(arr)) arr.forEach(pushToClass);
-          });
-        }
+        newTeachers.push(teacher);
+        teacherInfoMap[id] = teacher;
       });
 
-      const lopDay = Object.keys(classToSubjects);
-      const teacher = { id, name: hoTen, monDay, lopDay, classToSubjects };
-      newTeachers.push(teacher);
-      teacherInfoMap[id] = teacher;
-    });
+      // 2. Kiểm tra dữ liệu thời khóa biểu trong context
+      const fileData = tkbAllTeachers[currentDocId];
 
-    const fileData = tkbAllTeachers[currentDocId];
-    if (fileData) {
-      const tkbByPeriod = { morning: {}, afternoon: {} };
+      if (fileData) {
+        const tkbByPeriod = {
+          morning: {},
+          afternoon: {}
+        };
+
+        const totalPeriods = {};
+
+        Object.entries(fileData).forEach(([gvId, scheduleByDay]) => {
+          const daySchedule = scheduleByDay?.[selectedDay];
+
+          if (!daySchedule || typeof daySchedule !== "object") {
+            return;
+          }
+
+          const teacherInfo = teacherInfoMap[gvId];
+          const teacherName = teacherInfo?.name || "";
+          const monDay = teacherInfo?.monDay || [];
+
+          let total = 0;
+
+          // 3. Xử lý riêng buổi sáng và buổi chiều
+          ["morning", "afternoon"].forEach(session => {
+            const periods = Array.isArray(daySchedule[session])
+              ? daySchedule[session]
+              : [];
+
+            periods.forEach((value, idx) => {
+              if (
+                !value ||
+                typeof value !== "object" ||
+                Array.isArray(value)
+              ) {
+                return;
+              }
+
+              const period = value.period || idx + 1;
+
+              if (!tkbByPeriod[session][period]) {
+                tkbByPeriod[session][period] = [];
+              }
+
+              tkbByPeriod[session][period].push({
+                ...value,
+                gvId,
+                name: teacherName,
+                class: value.class || "",
+                subject: value.subject || "",
+                monDay
+              });
+
+              total++;
+            });
+          });
+
+          // 4. Tổng số tiết của giáo viên trong ngày
+          totalPeriods[gvId] = total;
+        });
+
+        // 5. Cập nhật state
+        setTeachers(newTeachers);
+        setTkb(tkbByPeriod);
+        setTotalPeriodsPerTeacher(totalPeriods);
+        setIsLoadingData(false);
+
+        return;
+      }
+
+      // 6. Không có cache → tạo lịch rỗng
+      const teacherSchedules = {};
+
+      newTeachers.forEach(t => {
+        teacherSchedules[t.id] = {};
+      });
+
       const totalPeriods = {};
 
-      Object.entries(fileData).forEach(([gvId, scheduleByDay]) => {
-        const daySchedule = scheduleByDay[selectedDay];
+      const tkbByPeriod = {
+        morning: {},
+        afternoon: {}
+      };
+
+      Object.entries(teacherSchedules).forEach(([gvId, schedule]) => {
+        const daySchedule = schedule[selectedDay];
+
         if (!daySchedule) return;
 
         const teacherInfo = teacherInfoMap[gvId];
-        const teacherName = teacherInfo?.name || '';
+        const teacherName = teacherInfo?.name || "";
         const monDay = teacherInfo?.monDay || [];
 
-        ['morning', 'afternoon'].forEach(session => {
-          const periods = daySchedule[session] || [];
+        ["morning", "afternoon"].forEach(session => {
+          const periods = Array.isArray(daySchedule[session])
+            ? daySchedule[session]
+            : [];
+
           periods.forEach((value, idx) => {
-            if (!value) return;
-            const period = idx + 1;
-            if (!tkbByPeriod[session][period]) tkbByPeriod[session][period] = [];
+            if (!value || typeof value !== "object") return;
+
+            const period = value.period || idx + 1;
+
+            if (!tkbByPeriod[session][period]) {
+              tkbByPeriod[session][period] = [];
+            }
+
             tkbByPeriod[session][period].push({
               ...value,
               gvId,
               name: teacherName,
-              class: value.class,
-              subject: value.subject,
+              class: value.class || "",
+              subject: value.subject || "",
               monDay
             });
           });
         });
 
-        totalPeriods[gvId] = [...daySchedule.morning, ...daySchedule.afternoon].filter(Boolean).length;
+        const morning = Array.isArray(daySchedule.morning)
+          ? daySchedule.morning
+          : [];
+
+        const afternoon = Array.isArray(daySchedule.afternoon)
+          ? daySchedule.afternoon
+          : [];
+
+        totalPeriods[gvId] = [...morning, ...afternoon]
+          .filter(Boolean).length;
       });
 
-      //console.log("✅ Dựng lại tkbByPeriod từ context:", tkbByPeriod);
-
+      // 7. Cập nhật state
       setTeachers(newTeachers);
       setTkb(tkbByPeriod);
       setTotalPeriodsPerTeacher(totalPeriods);
       setIsLoadingData(false);
-      return;
-    }
 
-    // ❌ Không có cached → tạo lịch rỗng
-    const teacherSchedules = {};
-    newTeachers.forEach(t => {
-      teacherSchedules[t.id] = {};
-    });
-
-    const totalPeriods = {};
-    const tkbByPeriod = { morning: {}, afternoon: {} };
-
-    Object.entries(teacherSchedules).forEach(([gvId, schedule]) => {
-      const daySchedule = schedule[selectedDay];
-      if (!daySchedule) return;
-
-      const teacherInfo = teacherInfoMap[gvId];
-      const teacherName = teacherInfo?.name || '';
-      const monDay = teacherInfo?.monDay || [];
-
-      ['morning', 'afternoon'].forEach(session => {
-        const periods = daySchedule[session] || {};
-        Object.entries(periods).forEach(([period, arr]) => {
-          if (!tkbByPeriod[session][period]) tkbByPeriod[session][period] = [];
-          arr.forEach(item => {
-            tkbByPeriod[session][period].push({
-              ...item,
-              name: teacherName,
-              monDay
-            });
-          });
-        });
-      });
-
-      let total = 0;
-      Object.values(daySchedule).forEach(sessionData => {
-        Object.values(sessionData || {}).forEach(arr => {
-          total += Array.isArray(arr) ? arr.length : 0;
-        });
-      });
-      totalPeriods[gvId] = total;
-    });
-
-    setTeachers(newTeachers);
-    setTkb(tkbByPeriod);
-    setTotalPeriodsPerTeacher(totalPeriods);
-    setIsLoadingData(false);
-
-    setTkbAllTeachers(prev => ({
-      ...prev,
-      [currentDocId]: {
-        ...prev[currentDocId],
-        [selectedDay]: {
-          teachers: newTeachers,
-          tkbByPeriod,
-          totalPeriods
+      // 8. Cập nhật cache
+      setTkbAllTeachers(prev => ({
+        ...prev,
+        [currentDocId]: {
+          ...prev[currentDocId],
+          [selectedDay]: {
+            teachers: newTeachers,
+            tkbByPeriod,
+            totalPeriods
+          }
         }
-      }
-    }));
+      }));
+
+    } catch (err) {
+      console.error("Lỗi khi tải dữ liệu thời khóa biểu:", err);
+      setIsLoadingData(false);
+    }
   };
 
   fetchAllData();
 }, [selectedDay, currentDocId]);
+
 
 const getTenCuoi = (fullName = '') => {
   const parts = String(fullName).trim().split(/\s+/);

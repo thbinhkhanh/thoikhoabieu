@@ -200,7 +200,8 @@ export default function FileOpenDialog({ open, onClose }) {
         <List
           dense
           sx={{
-            maxHeight: 180,
+            maxHeight: 300, // tăng chiều cao khung danh sách (mặc định đang là 180)
+            minHeight: 160, // tùy chọn: giữ chiều cao tối thiểu khi ít file
             overflowY: "auto",
             border: "1px solid #e0e0e0",
             borderRadius: 2,
@@ -213,12 +214,11 @@ export default function FileOpenDialog({ open, onClose }) {
                 selected={selectedFileId === f.id}
                 onClick={() => {
                   setSelectedFileId(f.id);
-                  setTimeout(() => inputRef.current?.focus(), 0); // giữ con trỏ lại ô nhập
+                  setTimeout(() => inputRef.current?.focus(), 0);
                 }}
               >
                 <ListItemText primary={f.id} />
               </ListItemButton>
-
             </ListItem>
           ))}
           {files.length === 0 && (

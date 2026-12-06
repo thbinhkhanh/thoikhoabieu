@@ -150,7 +150,16 @@ export default function ToanTruongTKB_TuDong({ setOpenFileHandler, setTuDongSave
     }
 
     // Kiểm tra xung đột
-    const errors = checkScheduleConflicts(tempState, gvSummary);
+    const errors = checkScheduleConflicts(
+      tempState,
+      gvSummary,
+      {
+        gvId,
+        day,
+        session,
+        index
+      }
+    );
 
     if (errors.length > 0) {
       setScheduleErrors(prev => ({ ...prev, [gvId]: errors }));
@@ -228,86 +237,95 @@ export default function ToanTruongTKB_TuDong({ setOpenFileHandler, setTuDongSave
   };
 
   useEffect(() => {
-    setIsEditing(false);
-    const fetchAllData = async () => {
-      setIsLoading(true);
-      setLoadingProgress(0);
+  setIsEditing(false);
+  const fetchAllData = async () => {
+    setIsLoading(true);
+    setLoadingProgress(0);
 
-      const snapshot = await getDocs(collection(db, "PHANCONG_2025-2026"));
+    const snapshot = await getDocs(collection(db, "PHANCONG_2025-2026"));
 
-      const newSummary = {};
-      const newAssignments = {};
-      const newTeachers = [];
-      const vtMon = {};
-      const defaultMon = {};
-      const newTkb = {};
-      const newPhanCongGVs = {};
-      const newThinhGiang = {};
-      let loaded = 0;
+    const newSummary = {};
+    const newAssignments = {};
+    const newTeachers = [];
+    const vtMon = {};
+    const defaultMon = {};
+    const newTkb = {};
+    const newPhanCongGVs = {};
+    const newThinhGiang = {};
+    let loaded = 0;
 
-      snapshot.docs.forEach(docSnap => {
-        const data = docSnap.data();
-        const id = docSnap.id;
-        const hoTen = data.hoTen || '';
-        const monDay = data.monDay || [];
-        const phanCong = data.phanCong || {};
-        const classPeriodsMap = data.classPeriods || {};
-        const offTimes = data.offTimes || {};
-        const thinhGiang = data.thinhGiang || false;
+    snapshot.docs.forEach(docSnap => {
+      const data = docSnap.data();
+      const id = docSnap.id;
+      const hoTen = data.hoTen || '';
+      const monDay = data.monDay || [];
+      const phanCong = data.phanCong || {};
+      const classPeriodsMap = data.classPeriods || {};
+      const offTimes = data.offTimes || {};
+      const thinhGiang = data.thinhGiang || false;
+      const docVietTatMon = data.vietTatMon || {};
 
-        // Lưu dữ liệu gốc
-        newAssignments[id] = phanCong;
-        if (!newTeachers.some(t => t.name === hoTen)) {
-          newTeachers.push({ id, name: hoTen, monDay, offTimes, thinhGiang });
-        }
-
-        newPhanCongGVs[id] = parseClassPeriodsMap(classPeriodsMap);
-        monDay.forEach(mon => {
-          vtMon[mon] = mon.split(' ').map(t => t[0]).join('').toUpperCase();
+      // Lưu dữ liệu gốc
+      newAssignments[id] = phanCong;
+      if (!newTeachers.some(t => t.name === hoTen)) {
+        newTeachers.push({
+          id,
+          name: hoTen,
+          monDay,
+          offTimes,
+          thinhGiang,
+          vietTatMon: docVietTatMon
         });
-        defaultMon[id] = monDay[0] || '';
-        newTkb[id] = {};
-        newThinhGiang[id] = thinhGiang;
-
-        // Tính danh sách lớp từ phanCong
-        const assignedLopsSet = new Set();
-        Object.values(phanCong).forEach((lopList) => {
-          lopList.forEach((lop) => assignedLopsSet.add(lop));
-        });
-        const assignedLops = Array.from(assignedLopsSet).sort();
-
-        // ✅ Reset assigned và total = 0 để cột “Đã xếp” & “Chưa xếp” trống
-        newSummary[id] = {
-          assignedLops,
-          assigned: 0,
-          total: 0
-        };
-
-        loaded += 1;
-        setLoadingProgress(Math.round((loaded / snapshot.docs.length) * 100));
-      });
-
-      // ✅ Cập nhật state vào context + local state
-      setGvSummary(newSummary);
-      setAssignments(newAssignments);
-      setTeachers(newTeachers);
-      setVietTatMon(vtMon);
-      setSelectedMon(defaultMon);
-
-      // 🔹 Chỉ khởi tạo context TKB nếu chưa có (tránh ghi đè file đã load trước đó)
-      if ((!tkbAllTeachers || Object.keys(tkbAllTeachers).length === 0) && !currentDocId) {
-        setTkbAllTeachers(newTkb);
-        setTkb(newTkb); // đồng bộ local state lần đầu
       }
 
-      setPhanCongGVs(newPhanCongGVs);
-      setThinhGiangMap(newThinhGiang);
-      setIsLoading(false);
-    };
+      newPhanCongGVs[id] = parseClassPeriodsMap(classPeriodsMap);
 
-    fetchAllData();
+      // ✅ Lấy đúng map vietTatMon của từng GV trên Firestore
+      vtMon[id] = docVietTatMon;
+
+      defaultMon[id] = monDay[0] || '';
+      newTkb[id] = {};
+      newThinhGiang[id] = thinhGiang;
+
+      // Tính danh sách lớp từ phanCong
+      const assignedLopsSet = new Set();
+      Object.values(phanCong).forEach((lopList) => {
+        lopList.forEach((lop) => assignedLopsSet.add(lop));
+      });
+      const assignedLops = Array.from(assignedLopsSet).sort();
+
+      // ✅ Reset assigned và total = 0 để cột “Đã xếp” & “Chưa xếp” trống
+      newSummary[id] = {
+        assignedLops,
+        assigned: 0,
+        total: 0
+      };
+
+      loaded += 1;
+      setLoadingProgress(Math.round((loaded / snapshot.docs.length) * 100));
+    });
+
+    // ✅ Cập nhật state vào context + local state
+    setGvSummary(newSummary);
+    setAssignments(newAssignments);
+    setTeachers(newTeachers);
+    setVietTatMon(vtMon);
+    setSelectedMon(defaultMon);
+
+    // 🔹 Chỉ khởi tạo context TKB nếu chưa có (tránh ghi đè file đã load trước đó)
+    if ((!tkbAllTeachers || Object.keys(tkbAllTeachers).length === 0) && !currentDocId) {
+      setTkbAllTeachers(newTkb);
+      setTkb(newTkb); // đồng bộ local state lần đầu
+    }
+
+    setPhanCongGVs(newPhanCongGVs);
+    setThinhGiangMap(newThinhGiang);
+    setIsLoading(false);
     setIsEditing(true);
-  }, []);
+  };
+
+  fetchAllData();
+}, []);
 
   // 🔹 Thống kê khi mở file
   useEffect(() => {
@@ -367,79 +385,285 @@ export default function ToanTruongTKB_TuDong({ setOpenFileHandler, setTuDongSave
   }, [currentDocId, tkbAllTeachers, teachers, assignments, phanCongGVs]);
 
 
-const autoFillMissingLessons = (newTkb, gvSummary, teachers, assignments, phanCongGVs) => {
+const autoFillMissingLessons = (
+  newTkb,
+  gvSummary,
+  teachers,
+  assignments,
+  phanCongGVs
+) => {
+  let totalAdded = 0;
+
   for (const gv of teachers) {
     const gvId = gv.id;
-    const subjectMap = phanCongGVs[gvId] || {};
+    const subjectMap = phanCongGVs?.[gvId] || {};
 
-    for (const subject in subjectMap) {
-      const lopMap = subjectMap[subject];
+    // Lấy lịch nghỉ của chính giáo viên
+    const offTimesByTeacher = {
+      [gvId]: gv.offTimes || {}
+    };
 
-      for (const lop in lopMap) {
-        const totalNeeded = lopMap[lop];
-        const assigned = countAssigned(newTkb, gvId, lop, subject);
-        const missing = totalNeeded - assigned;
+    for (const subject of Object.keys(subjectMap)) {
+      const lopMap = subjectMap[subject] || {};
+
+      for (const lop of Object.keys(lopMap)) {
+        const totalNeeded = Number(lopMap[lop] || 0);
+
+        if (totalNeeded <= 0) continue;
+
+        // Đếm số tiết đã xếp của giáo viên cho lớp và môn này
+        let assigned = countAssigned(
+          newTkb,
+          gvId,
+          lop,
+          subject
+        );
+
+        let missing = totalNeeded - assigned;
+
+        if (missing <= 0) continue;
 
         for (let i = 0; i < missing; i++) {
-          const bestSlot = findBestSlot(newTkb, gvId, lop, subject);
-          if (bestSlot) {
-            const { day, session, index } = bestSlot;
+          const bestSlot = findBestSlot(
+            newTkb,
+            gvId,
+            lop,
+            subject,
+            offTimesByTeacher
+          );
 
-            // Khởi tạo nếu chưa có
-            if (!newTkb[gvId]) newTkb[gvId] = {};
-            if (!newTkb[gvId][day]) newTkb[gvId][day] = {};
-            if (!newTkb[gvId][day][session]) newTkb[gvId][day][session] = [];
+          // Không tìm được ô hợp lệ thì giữ nguyên số tiết thiếu
+          if (!bestSlot) break;
 
-            newTkb[gvId][day][session][index] = { class: lop, subject };
+          const { day, session, index } = bestSlot;
 
-            // Cập nhật lại số tiết đã xếp nếu cần
-            if (gvSummary[gvId]) {
-              gvSummary[gvId].assigned = (gvSummary[gvId].assigned || 0) + 1;
-            }
+          // Kiểm tra lại ngay trước khi ghi
+          // để không ghi vào ô đã bị thay đổi.
+          const canAssign = canAssignMissingLesson(
+            newTkb,
+            gvId,
+            lop,
+            subject,
+            day,
+            session,
+            index,
+            offTimesByTeacher
+          );
+
+          if (!canAssign) continue;
+
+          // Ghi trực tiếp vào TKB chính
+          newTkb[gvId][day][session][index] = {
+            class: lop,
+            subject
+          };
+
+          assigned++;
+          totalAdded++;
+
+          // Cập nhật số tiết đã xếp
+          if (gvSummary?.[gvId]) {
+            gvSummary[gvId].assigned =
+              (gvSummary[gvId].assigned || 0) + 1;
           }
         }
       }
     }
   }
+
+  return totalAdded;
 };
 
-const findBestSlot = (tkbData, gvId, lop, subject) => {
-  const gvTkb = tkbData[gvId];
-  const dayScores = {};
 
-  // Tính số tiết đã có trong từng buổi
-  for (const day in gvTkb) {
+// Chuẩn hóa tên môn để so sánh chính xác
+const normalizeSubjectForLimit = (subject = "") =>
+  String(subject)
+    .normalize("NFC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("vi-VN");
+
+// Tiếng Anh tối đa 2 tiết/ngày.
+// Các môn còn lại tối đa 1 tiết/ngày.
+const getMaxPeriodsPerDay = (subject) =>
+  normalizeSubjectForLimit(subject) === "tiếng anh" ? 2 : 1;
+
+// Đếm số tiết một lớp học cùng môn trong một ngày,
+// tính trên TẤT CẢ giáo viên, cả sáng và chiều.
+const countClassSubjectInDay = (
+  tkbData,
+  day,
+  lop,
+  subject
+) => {
+  const targetClass = String(lop || "").trim();
+  const targetSubject = normalizeSubjectForLimit(subject);
+
+  if (!targetClass || !targetSubject) return 0;
+
+  let count = 0;
+
+  for (const gvId of Object.keys(tkbData || {})) {
     for (const session of ["morning", "afternoon"]) {
-      const periods = gvTkb[day][session];
-      if (!periods) continue;
-      const filled = periods.filter(p => p && p.class).length;
-      dayScores[`${day}|${session}`] = filled;
-    }
-  }
+      const periods = tkbData?.[gvId]?.[day]?.[session];
 
-  // Ưu tiên buổi có nhiều tiết
-  const sortedSessions = Object.entries(dayScores)
-    .sort((a, b) => b[1] - a[1])
-    .map(([key]) => key.split("|"));
+      if (!Array.isArray(periods)) continue;
 
-  for (const [day, session] of sortedSessions) {
-    const periods = gvTkb[day][session];
-    for (let i = 0; i < periods.length; i++) {
-      if (!periods[i] || !periods[i].class) {
-        // Kiểm tra ràng buộc: không trùng tiết, không vượt giới hạn môn/ngày
-        const tempTkb = JSON.parse(JSON.stringify(tkbData));
-        tempTkb[gvId][day][session][i] = { class: lop, subject };
-
-        const tempErrors = checkScheduleConflicts(tempTkb, { [gvId]: { name: gvId } });
-        if (tempErrors.length === 0) {
-          return { day, session, index: i };
+      for (const period of periods) {
+        if (
+          String(period?.class || "").trim() === targetClass &&
+          normalizeSubjectForLimit(period?.subject) === targetSubject
+        ) {
+          count++;
         }
       }
     }
   }
 
+  return count;
+};
+
+// Kiểm tra lớp đã có giáo viên khác dạy đúng ô chưa.
+const isClassSlotOccupied = (
+  tkbData,
+  lop,
+  day,
+  session,
+  index,
+  currentGvId
+) => {
+  const targetClass = String(lop || "").trim();
+
+  for (const otherGvId of Object.keys(tkbData || {})) {
+    if (otherGvId === currentGvId) continue;
+
+    const otherSlot =
+      tkbData?.[otherGvId]?.[day]?.[session]?.[index];
+
+    if (
+      otherSlot?.class &&
+      String(otherSlot.class).trim() === targetClass
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+// Kiểm tra một ô có thể xếp tiết hay không.
+const canAssignMissingLesson = (
+  tkbData,
+  gvId,
+  lop,
+  subject,
+  day,
+  session,
+  index,
+  offTimesByTeacher
+) => {
+  const periods = tkbData?.[gvId]?.[day]?.[session];
+
+  // Không có mảng tiết hợp lệ
+  if (!Array.isArray(periods)) return false;
+
+  // Giáo viên đã có tiết tại ô này
+  if (periods[index]?.class) return false;
+
+  // Giáo viên đăng ký nghỉ cả buổi
+  const offTimes = offTimesByTeacher?.[gvId] || {};
+
+  if (offTimes?.[day]?.[session] === true) {
+    return false;
+  }
+
+  // Lớp đã có giáo viên khác dạy cùng thời điểm
+  if (
+    isClassSlotOccupied(
+      tkbData,
+      lop,
+      day,
+      session,
+      index,
+      gvId
+    )
+  ) {
+    return false;
+  }
+
+  // Kiểm tra giới hạn số tiết môn học trong ngày
+  const currentCount = countClassSubjectInDay(
+    tkbData,
+    day,
+    lop,
+    subject
+  );
+
+  if (currentCount >= getMaxPeriodsPerDay(subject)) {
+    return false;
+  }
+
+  return true;
+};
+
+const findBestSlot = (
+  tkbData,
+  gvId,
+  lop,
+  subject,
+  offTimesByTeacher
+) => {
+  const gvTkb = tkbData?.[gvId];
+
+  if (!gvTkb) return null;
+
+  // Ưu tiên chiều trước, sau đó mới đến sáng.
+  // Không xếp sáng Thứ 2.
+  const slotPriority = [
+    ...days.map(day => ({
+      day,
+      session: "afternoon"
+    })),
+
+    ...days
+      .filter(day => day !== "Thứ 2")
+      .map(day => ({
+        day,
+        session: "morning"
+      }))
+  ];
+
+  for (const { day, session } of slotPriority) {
+    const periods = gvTkb?.[day]?.[session];
+
+    if (!Array.isArray(periods)) continue;
+
+    for (let index = 0; index < periods.length; index++) {
+      // Kiểm tra toàn bộ điều kiện ngay trên TKB hiện tại
+      const canAssign = canAssignMissingLesson(
+        tkbData,
+        gvId,
+        lop,
+        subject,
+        day,
+        session,
+        index,
+        offTimesByTeacher
+      );
+
+      if (!canAssign) continue;
+
+      return {
+        day,
+        session,
+        index
+      };
+    }
+  }
+
   return null;
 };
+
 
 const countAssigned = (tkb, gvId, lop, subject) => {
   let count = 0;
@@ -774,55 +998,89 @@ const handleAutoSchedule = async () => {
     }
   }
 
-  // 🔥 Giải quyết xung đột và tính lại số tiết
-  resolveConflicts(newTkb, teachers, globalSchedule);
+  // 🔥 Giải quyết xung đột sau các bước xếp và hoán đổi
+resolveConflicts(newTkb, teachers, globalSchedule);
 
-  for (const gv of teachers) {
-    let count = 0;
-    for (const day of days) {
-      for (const session of ["morning", "afternoon"]) {
-        count += newTkb[gv.id][day][session].filter(t => t !== null).length;
+// =====================================================
+// BỔ SUNG TIẾT CÒN THIẾU
+// Phải chạy trước khi tính thống kê và cập nhật context.
+// =====================================================
+
+autoFillMissingLessons(
+  newTkb,
+  gvSummary,
+  teachers,
+  assignments,
+  phanCongGVs
+);
+
+// =====================================================
+// TÍNH LẠI THỐNG KÊ SAU KHI ĐÃ BỔ SUNG
+// =====================================================
+
+for (const gv of teachers) {
+  const gvId = gv.id;
+  const gvTkb = newTkb[gvId] || {};
+
+  let count = 0;
+  const assignedPerPair = {};
+
+  for (const day of days) {
+    for (const session of ["morning", "afternoon"]) {
+      const periods = gvTkb?.[day]?.[session] || [];
+
+      for (const tiet of periods) {
+        if (!tiet?.class || !tiet?.subject) continue;
+
+        count++;
+
+        const key = `${String(tiet.class).trim()}|${normalizeSubjectForLimit(tiet.subject)}`;
+
+        assignedPerPair[key] =
+          (assignedPerPair[key] || 0) + 1;
       }
-    }
-    gvSummary[gv.id].assigned = count;
-
-    // 🔹 Bước tính lớp còn thiếu sau khi xếp xong
-    for (const gv of teachers) {
-      const gvId = gv.id;
-      const assignedPerClass = {}; // số tiết đã xếp cho từng lớp
-
-      const gvTkb = newTkb[gvId]; // tkb của giáo viên
-      Object.values(gvTkb).forEach(daySchedule => {
-        ["morning", "afternoon"].forEach(session => {
-          daySchedule[session]?.forEach(period => {
-            if (period?.class) {
-              assignedPerClass[period.class] = (assignedPerClass[period.class] || 0) + 1;
-            }
-          });
-        });
-      });
-
-      const planned = assignments[gvId] || {}; // dữ liệu gốc từ Firestore
-      const failedLops = [];
-
-      for (const mon of gv.monDay) {
-        const lopList = planned[mon] || [];
-        for (const lop of lopList) {
-          const totalNeeded = phanCongGVs[gvId]?.[mon]?.[lop] || 0;
-          const assigned = assignedPerClass[lop] || 0;
-          if (assigned < totalNeeded) {
-            failedLops.push(`${lop}`); // hoặc `${lop} (${totalNeeded - assigned})` nếu muốn hiển thị số tiết thiếu
-          }
-        }
-      }
-
-      gvSummary[gvId].failedLops = failedLops;
     }
   }
 
-  setGvSummary({ ...gvSummary });
-  setTkb(prev => ({ ...prev, ...newTkb }));
-  autoFillMissingLessons(newTkb, gvSummary, teachers, assignments, phanCongGVs);
+  gvSummary[gvId].assigned = count;
+
+  // Tính lại danh sách lớp còn thiếu theo từng môn
+  const failedLops = [];
+  const planned = assignments?.[gvId] || {};
+  const subjectMap = phanCongGVs?.[gvId] || {};
+
+  for (const mon of Object.keys(planned)) {
+    const lopList = planned[mon] || [];
+
+    for (const lop of lopList) {
+      const totalNeeded = Number(
+        subjectMap?.[mon]?.[lop] || 0
+      );
+
+      const assigned =
+        assignedPerPair[
+          `${String(lop).trim()}|${normalizeSubjectForLimit(mon)}`
+        ] || 0;
+
+      if (assigned < totalNeeded) {
+        const missing = totalNeeded - assigned;
+
+        failedLops.push(
+          missing === 1 ? lop : `${lop} x${missing}`
+        );
+      }
+    }
+  }
+
+  gvSummary[gvId].failedLops = failedLops;
+}
+
+// =====================================================
+// CẬP NHẬT STATE SAU CÙNG
+// =====================================================
+
+setGvSummary({ ...gvSummary });
+setTkb(structuredClone(newTkb));
 
   // 1️⃣ Cập nhật TKB vào ScheduleContext
   const tempDocId = "TKB chưa lưu";
@@ -1010,47 +1268,108 @@ const countAssignedPeriods = (tkbGV) => {
   return count;
 };
 
-// ✅ Hàm format hiển thị tên lớp theo quy tắc
+const normalizeSubject = (mon = "") =>
+  String(mon)
+    .normalize("NFC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleUpperCase("vi-VN");
+
+// Đếm số môn thực sự có phân công của giáo viên từ assignments[gvId] hoặc doc phân công
+const getActiveSubjects = (gvId, assignments, teacherDoc) => {
+  const fromAssignments = assignments?.[gvId];
+  if (fromAssignments && typeof fromAssignments === "object") {
+    return Object.keys(fromAssignments).filter(
+      (mon) => Array.isArray(fromAssignments[mon]) && fromAssignments[mon].length > 0
+    );
+  }
+
+  if (teacherDoc?.phanCong && typeof teacherDoc.phanCong === "object") {
+    return Object.keys(teacherDoc.phanCong).filter(
+      (mon) => Array.isArray(teacherDoc.phanCong[mon]) && teacherDoc.phanCong[mon].length > 0
+    );
+  }
+
+  if (Array.isArray(teacherDoc?.monDay)) {
+    return teacherDoc.monDay.filter(Boolean);
+  }
+
+  return [];
+};
+
+const VIET_TAT_MON = {
+  "CÔNG NGHỆ": "CN",
+  "ĐẠO ĐỨC": "ĐĐ",
+  "TIN HỌC": "TH",
+  "TIẾNG ANH": "TA",
+  "ÂM NHẠC": "ÂN",
+  "MĨ THUẬT": "MT",
+  "MỸ THUẬT": "MT",
+  "GIÁO DỤC THỂ CHẤT": "GDTC",
+  "TỰ NHIÊN VÀ XÃ HỘI": "TNXH",
+  "HOẠT ĐỘNG TRẢI NGHIỆM": "HĐTN",
+  "ĐỌC SÁCH": "ĐS",
+};
+
 const formatTietDisplay = (gvId, tiet, assignments, vietTatMon) => {
   if (!tiet || !tiet.class) return "";
 
-  const monList = assignments[gvId] ? Object.keys(assignments[gvId]) : [];
-  const monHoc = tiet.subject;
+  const monList = Object.keys(assignments?.[gvId] || {}).filter(
+    (mon) => Array.isArray(assignments[gvId][mon]) && assignments[gvId][mon].length > 0
+  );
 
-  // 1️⃣ GV chỉ dạy 1 môn
-  if (monList.length === 1) {
+  // Chỉ dạy 1 môn -> bỏ qua viết tắt môn
+  if (monList.length <= 1) {
     return tiet.class;
   }
 
-  // 2️⃣ GV nhiều môn
-  if (monList.length > 1) {
-    if (monHoc === "Tin học") {
-      return tiet.class;
-    }
-    return `${tiet.class} (${vietTatMon[monHoc] || monHoc})`;
-  }
+  const monRaw = String(tiet.subject || "").trim();
+  const monKey = monRaw.normalize("NFC").toLocaleUpperCase("vi-VN");
+  const vtMap = vietTatMon?.[gvId] || {};
 
-  return tiet.class;
+  const vietTat =
+    vtMap[monRaw] ||
+    vtMap[monKey] ||
+    VIET_TAT_MON[monKey] ||
+    (/^[A-ZĐÂĂÊÔƠƯ]{2,5}$/.test(monKey)
+      ? monKey
+      : monKey
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => w[0])
+          .join(""));
+
+  return `${tiet.class} (${vietTat})`;
 };
 
 const formatOptionDisplay = (gvId, lop, assignments, vietTatMon) => {
   const monMap = assignments[gvId] || {};
   const monList = Object.keys(monMap);
 
+  // Giáo viên chỉ dạy một môn
+  if (monList.length <= 1) {
+    return lop;
+  }
+
   // Tìm môn học tương ứng với lớp
   let monHoc = "";
-  for (const m of Object.keys(monMap)) {
-    if (monMap[m].includes(lop)) {
-      monHoc = m;
+
+  for (const mon of monList) {
+    if ((monMap[mon] || []).includes(lop)) {
+      monHoc = mon;
       break;
     }
   }
 
-  if (monList.length === 1) return lop;
-  if (monHoc === "Tin học") return lop;
+  // Không thêm hậu tố đối với Tin học
+  if (monHoc.trim().toLowerCase() === "tin học") {
+    return lop;
+  }
 
+  // Thêm hậu tố viết tắt môn học
   const vietTat = vietTatMon[monHoc] || monHoc;
-  return `${lop} (${vietTat})`;
+
+  return monHoc ? `${lop} (${vietTat})` : lop;
 };
 
 const formatGVName = (gvId) => {
@@ -1160,7 +1479,7 @@ const handleCheckSchedule1 = () => {
 // ✅ Hàm format tên giáo viên từ gvId
 
 //Kiểm tra trung tiêt - GV - kiểm tra vượt số tiết/môn trong ngày
-const checkScheduleConflicts_OK = (tkbData, gvSummary) => {
+/*const checkScheduleConflicts_OK = (tkbData, gvSummary) => {
   const errors = [];
   if (!tkbData) return [];
 
@@ -1262,92 +1581,76 @@ const checkScheduleConflicts_OK = (tkbData, gvSummary) => {
 
   // ❗ Chỉ trả về cảnh báo đầu tiên và chuẩn hóa emoji
   return errors.length > 0 ? [errors[0]] : [];
-};
+};*/
 
-const checkScheduleConflicts = (tkbData, gvSummary) => {
-  const errors = [];
-  const classSlots = {};   // key: day|session|period|class -> gvId
-  const teacherSlots = {}; // key: day|session|period|gvId -> class
+// Kiểm tra trùng lớp tại đúng ngày, buổi và tiết vừa thay đổi
+const checkScheduleConflicts = (
+  tkbData,
+  gvSummary,
+  changedSlot
+) => {
+  const { gvId, day, session, index } = changedSlot || {};
 
-  for (const gvId in tkbData) {
-    if (!gvSummary[gvId]) continue;
+  if (
+    !gvId ||
+    !day ||
+    !session ||
+    !Number.isInteger(index)
+  ) {
+    return [];
+  }
 
-    const dailySubjectCount = {}; // key: day|class|subject -> count
-    const gvName = gvSummary[gvId].name?.trim() || gvId;
+  // Tiết vừa được thay đổi
+  const currentSlot = tkbData?.[gvId]?.[day]?.[session]?.[index];
 
-    for (const day of Object.keys(tkbData[gvId])) {
-      for (const session of ["morning", "afternoon"]) {
-        const periods = tkbData[gvId][day][session];
-        if (!Array.isArray(periods)) continue;
+  // Ô trống hoặc đã xóa thì không kiểm tra trùng
+  if (!currentSlot?.class) return [];
 
-        periods.forEach((tiet, idx) => {
-          if (
-            !tiet ||
-            typeof tiet !== "object" ||
-            !tiet.class ||
-            !tiet.subject ||
-            typeof tiet.class !== "string" ||
-            typeof tiet.subject !== "string"
-          ) return;
+  const lop = String(currentSlot.class).trim();
 
-          const lop = tiet.class.trim();
-          const mon = tiet.subject.trim();
-          const period = idx + 1;
-          const classKey = `${day}|${session}|${idx}|${lop}`;
-          const teacherKey = `${day}|${session}|${idx}|${gvId}`;
+  // Ưu tiên số tiết lưu trong dữ liệu
+  const periodNumber = Number(
+    currentSlot.tiet ?? currentSlot.period ?? index + 1
+  );
 
-          // Lớp bị trùng GV
-          if (classSlots[classKey] && classSlots[classKey] !== gvId) {
-            const otherId = classSlots[classKey];
-            errors.push(
-              `⚠️ Trùng tiết với ${formatGVName(otherId)} (${lop} - tiết ${period})`
-            );
-          } else {
-            classSlots[classKey] = gvId;
-          }
+  if (!lop || !Number.isInteger(periodNumber)) return [];
 
-          // GV dạy trùng lớp
-          if (teacherSlots[teacherKey] && teacherSlots[teacherKey] !== lop) {
-            const lopCu = teacherSlots[teacherKey];
-            errors.push(
-              `⚠️ Trùng tiết với ${formatGVName(gvId)} (${lopCu} - tiết ${period})`
-            );
-          } else {
-            teacherSlots[teacherKey] = lop;
-          }
+  // Duyệt các giáo viên còn lại để tìm người đang dạy cùng lớp
+  for (const otherGvId of Object.keys(tkbData || {})) {
+    if (otherGvId === gvId) continue;
 
-          // Tính số tiết theo môn/lớp/ngày
-          const countKey = `${day}|${lop}|${mon.toLowerCase()}`;
-          dailySubjectCount[countKey] = (dailySubjectCount[countKey] || 0) + 1;
-        });
+    // Chỉ xét giáo viên có trong danh sách phân công nếu có gvSummary
+    if (gvSummary && !gvSummary[otherGvId]) continue;
+
+    const otherPeriods =
+      tkbData?.[otherGvId]?.[day]?.[session];
+
+    if (!Array.isArray(otherPeriods)) continue;
+
+    for (let i = 0; i < otherPeriods.length; i++) {
+      const otherSlot = otherPeriods[i];
+
+      if (!otherSlot?.class) continue;
+
+      const otherClass = String(otherSlot.class).trim();
+
+      const otherPeriodNumber = Number(
+        otherSlot.tiet ?? otherSlot.period ?? i + 1
+      );
+
+      // Trùng khi cùng lớp, cùng ngày, cùng buổi và cùng tiết
+      if (
+        otherClass === lop &&
+        otherPeriodNumber === periodNumber
+      ) {
+        return [
+          `⚠️ Trùng tiết với ${formatGVName(otherGvId)} (${lop} - tiết ${periodNumber})`
+        ];
       }
-    }
-
-    // Kiểm tra giới hạn số tiết/ngày
-    for (const key in dailySubjectCount) {
-      const [day, lop, mon] = key.split("|");
-      const count = dailySubjectCount[key];
-      const maxPerDay = mon === "tiếng anh" ? 2 : 1;
-
-      if (count > maxPerDay) {
-        // Chuẩn hóa tên môn
-        let monFormatted;
-        if (mon.toLowerCase() === "tiếng anh") {
-          monFormatted = "Tiếng Anh";
-        } else {
-          monFormatted = mon.charAt(0).toUpperCase() + mon.slice(1);
-        }
-
-        errors.push(
-          `⚠️ Lớp ${lop} học ${count} tiết ${monFormatted} trong ngày ${day}`
-        );
-      }
-
     }
   }
 
-  // Chỉ trả về cảnh báo đầu tiên và chuẩn hóa emoji
-  return errors.length > 0 ? ["⚠️ " + errors[0].replace(/^⚠️+/, "").trim()] : [];
+  return [];
 };
 
 const checkScheduleConflicts_gốc = (tkbData, gvSummary) => {
@@ -1449,7 +1752,9 @@ function getSortedUniqueClasses(gv, assignments, vietTatMon) {
         if (seen.has(key)) return;
         seen.add(key);
 
-        const showSuffix = (gv.monDay || []).length > 1 && mon !== "Tin học";
+        const showSuffix =
+          (gv.monDay || []).length > 1 &&
+          mon.trim().toLowerCase() !== "tin học";
         if (showSuffix) {
           withSuffix.push({ lop, mon, vtMon: vietTatMon[mon] || mon });
         } else {
@@ -1763,6 +2068,124 @@ function calculateGvSummaryFromTkb(tkbData, teachersList, assignmentsMap, phanCo
   return result;
 }
 
+const getTeacherClassOptions = (gvId, assignments, vietTatMon) => {
+  const monMap = assignments?.[gvId] || {};
+
+  // Danh sách môn thực tế được phân công cho giáo viên
+  const monList = Object.keys(monMap).filter(
+    (mon) => Array.isArray(monMap[mon]) && monMap[mon].length > 0
+  );
+
+  const normalizeSubject = (value = "") =>
+    String(value)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .toLowerCase();
+
+  const showSuffix = monList.length > 1;
+
+  const options = [];
+
+  monList.forEach((mon) => {
+    (monMap[mon] || []).forEach((lop) => {
+      const isTinHoc = normalizeSubject(mon) === "tin hoc";
+
+      // Tin học không thêm hậu tố
+      // Các môn khác thêm viết tắt nếu GV dạy nhiều môn
+      const vtMon = vietTatMon[mon] || mon;
+
+      const label =
+        showSuffix && !isTinHoc
+          ? `${lop} (${vtMon})`
+          : lop;
+
+      const value = `${lop}|${mon}`;
+
+      if (!options.some((item) => item.value === value)) {
+        options.push({ value, label });
+      }
+    });
+  });
+
+  options.sort((a, b) => {
+    const [lopA, monA] = a.value.split("|");
+    const [lopB, monB] = b.value.split("|");
+
+    const cmpLop = lopA.localeCompare(lopB, "vi", {
+      numeric: true,
+    });
+
+    return cmpLop !== 0
+      ? cmpLop
+      : monA.localeCompare(monB, "vi");
+  });
+
+  return options;
+};
+
+const getTeacherOptions = (gvId, assignments, vietTatMon) => {
+  const monMap = assignments?.[gvId] || {};
+
+  const normalizeSubject = (mon = "") =>
+    String(mon)
+      .normalize("NFC")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLocaleUpperCase("vi-VN");
+
+  const monList = Object.keys(monMap).filter(
+    (mon) => Array.isArray(monMap[mon]) && monMap[mon].length > 0
+  );
+
+  const showSuffix = monList.length > 1;
+  const options = [];
+
+  // ✅ Lấy đúng map viết tắt của giáo viên gvId
+  const gvVietTat = vietTatMon?.[gvId] || {};
+  const vietTatMap = {};
+
+  Object.entries(gvVietTat).forEach(([mon, vietTat]) => {
+    if (typeof vietTat === "string" && vietTat.trim()) {
+      vietTatMap[normalizeSubject(mon)] = vietTat.trim();
+    }
+  });
+
+  monList.forEach((mon) => {
+    const lops = monMap[mon] || [];
+    const isTinHoc = normalizeSubject(mon) === "TIN HỌC";
+    const vtMon = vietTatMap[normalizeSubject(mon)] || mon;
+
+    lops.forEach((lop) => {
+      const value = `${lop}|${mon}`;
+      const label =
+        showSuffix && !isTinHoc
+          ? `${lop} (${vtMon})`
+          : lop;
+
+      if (!options.some((o) => o.value === value)) {
+        options.push({ value, label });
+      }
+    });
+  });
+
+  options.sort((a, b) => {
+    const [lopA, monA] = a.value.split("|");
+    const [lopB, monB] = b.value.split("|");
+
+    const cmpLop = lopA.localeCompare(lopB, "vi", {
+      numeric: true,
+    });
+
+    return cmpLop !== 0
+      ? cmpLop
+      : monA.localeCompare(monB, "vi");
+  });
+
+  return options;
+};
+
+
 const ROW_HEIGHT = 26; // chiều cao hàng (px)
 
 return (
@@ -2031,27 +2454,11 @@ return (
                             </td>
                             {days.map((day) => {
                               const tiet = tkbState[gv.id]?.[day]?.[session]?.[i];
-                              const options = [];
-                              Object.entries(assignments[gv.id] || {})
-                                .forEach(([mon, lops]) => {
-                                  lops.forEach((lop) => {
-                                    const showSuffix = (gv.monDay || []).length > 1 && mon !== "Tin học";
-                                    const vtMon = vietTatMon[mon] || mon;
-                                    const label = showSuffix ? `${lop} (${vtMon})` : lop;
-                                    const value = `${lop}|${mon}`;
-                                    if (!options.find((o) => o.value === value)) {
-                                      options.push({ value, label });
-                                    }
-                                  });
-                                });
-
-                              options.sort((a, b) => {
-                                const [lopA, monA] = a.value.split("|");
-                                const [lopB, monB] = b.value.split("|");
-                                const cmpLop = lopA.localeCompare(lopB, "vi", { numeric: true });
-                                if (cmpLop !== 0) return cmpLop;
-                                return monA.localeCompare(monB, "vi");
-                              });
+                              const options = getTeacherOptions(
+                                gv.id,
+                                assignments,
+                                vietTatMon
+                              );
 
                               return (
                                 <td
@@ -2125,27 +2532,11 @@ return (
                             </td>
                             {days.map((day) => {
                               const tiet = tkbState[gv.id]?.[day]?.[session]?.[i];
-                              const options = [];
-                              Object.entries(assignments[gv.id] || {})
-                                .forEach(([mon, lops]) => {
-                                  lops.forEach((lop) => {
-                                    const showSuffix = (gv.monDay || []).length > 1 && mon !== "Tin học";
-                                    const vtMon = vietTatMon[mon] || mon;
-                                    const label = showSuffix ? `${lop} (${vtMon})` : lop;
-                                    const value = `${lop}|${mon}`;
-                                    if (!options.find((o) => o.value === value)) {
-                                      options.push({ value, label });
-                                    }
-                                  });
-                                });
-
-                              options.sort((a, b) => {
-                                const [lopA, monA] = a.value.split("|");
-                                const [lopB, monB] = b.value.split("|");
-                                const cmpLop = lopA.localeCompare(lopB, "vi", { numeric: true });
-                                if (cmpLop !== 0) return cmpLop;
-                                return monA.localeCompare(monB, "vi");
-                              });
+                              const options = getTeacherOptions(
+                                gv.id,
+                                assignments,
+                                vietTatMon
+                              );
 
                               return (
                                 <td

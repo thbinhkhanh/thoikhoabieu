@@ -24,15 +24,20 @@ import { db } from "../firebase";
 import { useGVBM } from "../contexts/ContextGVBM";
 
 import { doc, getDoc, setDoc, writeBatch } from "firebase/firestore";
-//import SaveIcon from "@mui/icons-material/Save";
+import SaveIcon from "@mui/icons-material/Save";
 import CheckIcon from "@mui/icons-material/Check";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import CancelIcon from "@mui/icons-material/Cancel";
-import CloseIcon from "@mui/icons-material/Close";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 
 import { useSchedule } from "../contexts/ScheduleContext";
 import { useOpenFile } from "../contexts/OpenFileContext";
 import { useGVCN } from "../contexts/ContextGVCN";
+import { saveTKB_GVBM } from "../utils/saveTKB_GVBM";
+import { saveAsTKB_GVBM } from "../utils/saveAsTKB_GVBM";
+
+import {
+  buildImportedTKBState,
+  normalizeSubjectName,
+} from "../utils/importTKB_GVBM"; 
 
 const days = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"];
 const periodsBySession = {
@@ -45,11 +50,33 @@ const defaultSchedule = {
   CHIỀU: { "Thứ 2": ["", "", "", "", ""], "Thứ 3": ["", "", "", "", ""], "Thứ 4": ["", "", "", "", ""], "Thứ 5": ["", "", "", "", ""], "Thứ 6": ["", "", "", "", ""] },
 };
 
-export default function XepTKB_GVBM({ setSaveHandler, setSaveAsHandler }) {
-  const { contextRows, setContextRows } = useGVBM();
-  //const { tkbAllTeachers, currentDocId, selectedFileId } = useSchedule(); // 🔹 thêm dòng này
-  const { tkbAllTeachers, currentDocId, selectedFileId, setTkbAllTeachers } = useSchedule();
+const convertHoTenToId = (hoTen) => {
+    return hoTen
+      .normalize("NFD") // tách dấu tiếng Việt
+      .replace(/[\u0300-\u036f]/g, "") // xóa dấu
+      .toLowerCase()
+      .replace(/\s+/g, "_"); // thay khoảng trắng bằng _
+  };
+const noop = () => {};
 
+export default function XepTKB_GVBM({
+  setSaveHandler,
+  setSaveAsHandler,
+  saving,
+  progress,
+  setSaving,
+  setProgress,
+}) {
+  const { contextRows, setContextRows } = useGVBM();
+  const {
+    tkbAllTeachers,
+    currentDocId,
+    selectedFileId,
+    setTkbAllTeachers,
+    setSelectedFileId,
+  } = useSchedule();
+  const setCurrentDocId = setSelectedFileId || noop;
+  
   const [rows, setRows] = useState([]);
   const [monOptions, setMonOptions] = useState([]);
   const [selectedGV, setSelectedGV] = useState("");
@@ -57,95 +84,93 @@ export default function XepTKB_GVBM({ setSaveHandler, setSaveAsHandler }) {
   const [schedule, setSchedule] = useState(defaultSchedule);
   const [loading, setLoading] = useState(false);
   const [lopOptions, setLopOptions] = useState([]);
-  const [saving, setSaving] = useState(false);
-  const [progress, setProgress] = useState(0);
+
   const [checking, setChecking] = useState(false);
-  const [updating, setUpdating] = useState(false);  
+  const [updating, setUpdating] = useState(false);
   const [updateDone, setUpdateDone] = useState(false);
   const [inlineConflicts, setInlineConflicts] = useState([]);
   const [lopCache, setLopCache] = useState({});
-  const { openFileName } = useOpenFile(); 
+  const { openFileName, setOpenFileName } = useOpenFile();
   const { contextSchedule, setContextSchedule } = useGVCN();
   const [newDocId, setNewDocId] = useState("");
-  const { setOpenFileName } = useOpenFile(); // 🔹 lấy setter từ context
   const [changedCells, setChangedCells] = useState([]);
   const [localDocId, setLocalDocId] = useState(currentDocId || "");
   
   
   // Hàm fetch dữ liệu từ Firestore nếu context chưa có
-const fetchGVList = async () => {
-  setLoading(true);
-  try {
-      if (contextRows && contextRows.length > 0) {
-      setRows(contextRows);
+  const fetchGVList = async () => {
+    setLoading(true);
+    try {
+        if (contextRows && contextRows.length > 0) {
+        setRows(contextRows);
 
-      const firstGV = (() => {
-        // kết hợp 2 nguồn dữ liệu
-        const combined = contextRows.length > 0 ? contextRows : gvbmData;
+        const firstGV = (() => {
+          // kết hợp 2 nguồn dữ liệu
+          const combined = contextRows.length > 0 ? contextRows : gvbmData;
 
-        if (!combined || combined.length === 0) return null;
+          if (!combined || combined.length === 0) return null;
 
-        // sort theo tên cuối tiếng Việt
-        const sorted = [...combined].sort((a, b) => {
-          const getLastName = (fullName) => {
-            const parts = fullName.trim().split(" ");
-            return parts[parts.length - 1].toLowerCase();
-          };
-          return getLastName(a.hoTen).localeCompare(getLastName(b.hoTen), "vi"); // 'vi' để sort tiếng Việt đúng
+          // sort theo tên cuối tiếng Việt
+          const sorted = [...combined].sort((a, b) => {
+            const getLastName = (fullName) => {
+              const parts = fullName.trim().split(" ");
+              return parts[parts.length - 1].toLowerCase();
+            };
+            return getLastName(a.hoTen).localeCompare(getLastName(b.hoTen), "vi"); // 'vi' để sort tiếng Việt đúng
+          });
+
+          return sorted[0];
+        })();
+
+        if (firstGV) {
+          setSelectedGV(firstGV.hoTen);
+
+          // ngay lập tức cập nhật schedule
+          const initialSchedule = getGVSchedule(firstGV.hoTen, currentDocId, tkbAllTeachers);
+          setSchedule(initialSchedule);
+
+          // lấy phân công lớp
+          fetchPhanCongLop(firstGV.hoTen);
+        }
+
+        const allMon = contextRows.flatMap(item => item.monHoc || []);
+        setMonOptions(Array.from(new Set(allMon)));
+
+        setLoading(false);
+        return;
+        }
+
+        const gvbmSnapshot = await getDocs(collection(db, "GVBM_2025-2026"));
+        const gvbmData = gvbmSnapshot.docs.map((docSnap, index) => {
+        const { hoTen, monDay } = docSnap.data();
+        return {
+            stt: index + 1,
+            hoTen,
+            monHoc: monDay || [],
+            monDay: monDay || [],
+        };
         });
 
-        return sorted[0];
-      })();
+        gvbmData.sort((a, b) => {
+        const getLastName = (fullName) =>
+            fullName.trim().split(" ").slice(-1)[0].toLowerCase();
+        return getLastName(a.hoTen).localeCompare(getLastName(b.hoTen));
+        });
 
-      if (firstGV) {
-        setSelectedGV(firstGV.hoTen);
+        setRows(gvbmData);
+        setContextRows(gvbmData);
 
-        // ngay lập tức cập nhật schedule
-        const initialSchedule = getGVSchedule(firstGV.hoTen, currentDocId, tkbAllTeachers);
-        setSchedule(initialSchedule);
+        const firstGV = gvbmData[0];
+        if (firstGV) setSelectedGV(firstGV.hoTen);
 
-        // lấy phân công lớp
-        fetchPhanCongLop(firstGV.hoTen);
-      }
+        const allMon = gvbmData.flatMap(item => item.monHoc);
+        setMonOptions(Array.from(new Set(allMon)));
 
-      const allMon = contextRows.flatMap(item => item.monHoc || []);
-      setMonOptions(Array.from(new Set(allMon)));
+    } catch (err) {
+        console.error("❌ Lỗi khi tải dữ liệu:", err);
+    }
 
-      setLoading(false);
-      return;
-      }
-
-      const gvbmSnapshot = await getDocs(collection(db, "GVBM_2025-2026"));
-      const gvbmData = gvbmSnapshot.docs.map((docSnap, index) => {
-      const { hoTen, monDay } = docSnap.data();
-      return {
-          stt: index + 1,
-          hoTen,
-          monHoc: monDay || [],
-          monDay: monDay || [],
-      };
-      });
-
-      gvbmData.sort((a, b) => {
-      const getLastName = (fullName) =>
-          fullName.trim().split(" ").slice(-1)[0].toLowerCase();
-      return getLastName(a.hoTen).localeCompare(getLastName(b.hoTen));
-      });
-
-      setRows(gvbmData);
-      setContextRows(gvbmData);
-
-      const firstGV = gvbmData[0];
-      if (firstGV) setSelectedGV(firstGV.hoTen);
-
-      const allMon = gvbmData.flatMap(item => item.monHoc);
-      setMonOptions(Array.from(new Set(allMon)));
-
-  } catch (err) {
-      console.error("❌ Lỗi khi tải dữ liệu:", err);
-  }
-
-  setLoading(false);
+    setLoading(false);
   };
 
   const normalizeName = (name) =>
@@ -156,40 +181,40 @@ const fetchGVList = async () => {
       .replace(/\s+/g, "_");
 
   // lấy TKB từ context, thay cho getDoc
-const getGVSchedule = (hoTen, selectedFileId, tkbAllTeachers) => {
-  const checkFileName = selectedFileId; // biến tạm chỉ để log
-  //console.log("📁 Tên file đang mở:", checkFileName);
+  const getGVSchedule = (hoTen, selectedFileId, tkbAllTeachers) => {
+    const checkFileName = selectedFileId; // biến tạm chỉ để log
+    //console.log("📁 Tên file đang mở:", checkFileName);
 
-  if (!hoTen || !selectedFileId || !tkbAllTeachers) {
-    console.warn("⚠️ Thiếu dữ liệu đầu vào:", { hoTen, selectedFileId, tkbAllTeachers });
-    return JSON.parse(JSON.stringify(defaultSchedule));
-  }
+    if (!hoTen || !selectedFileId || !tkbAllTeachers) {
+      console.warn("⚠️ Thiếu dữ liệu đầu vào:", { hoTen, selectedFileId, tkbAllTeachers });
+      return JSON.parse(JSON.stringify(defaultSchedule));
+    }
 
-  const key = normalizeName(hoTen);
-  //console.log("🔑 Normalized key:", key);
+    const key = normalizeName(hoTen);
+    //console.log("🔑 Normalized key:", key);
 
-  const raw = tkbAllTeachers[selectedFileId]?.[key];
-  //console.log("📂 Raw TKB từ context:", raw);
+    const raw = tkbAllTeachers[selectedFileId]?.[key];
+    //console.log("📂 Raw TKB từ context:", raw);
 
-  if (!raw) {
-    console.warn(`⚠️ Không tìm thấy TKB trong context cho GV: ${hoTen}`);
-    return JSON.parse(JSON.stringify(defaultSchedule));
-  }
+    if (!raw) {
+      console.warn(`⚠️ Không tìm thấy TKB trong context cho GV: ${hoTen}`);
+      return JSON.parse(JSON.stringify(defaultSchedule));
+    }
 
-  const fixed = { SÁNG: {}, CHIỀU: {} };
-  Object.keys(raw).forEach(day => {
-    fixed.SÁNG[day] = Array.isArray(raw[day]?.morning) ? raw[day].morning : [];
-    fixed.CHIỀU[day] = Array.isArray(raw[day]?.afternoon) ? raw[day].afternoon : [];
-  });
+    const fixed = { SÁNG: {}, CHIỀU: {} };
+    Object.keys(raw).forEach(day => {
+      fixed.SÁNG[day] = Array.isArray(raw[day]?.morning) ? raw[day].morning : [];
+      fixed.CHIỀU[day] = Array.isArray(raw[day]?.afternoon) ? raw[day].afternoon : [];
+    });
 
-  days.forEach(day => {
-    if (!fixed.SÁNG[day]) fixed.SÁNG[day] = [];
-    if (!fixed.CHIỀU[day]) fixed.CHIỀU[day] = [];
-  });
+    days.forEach(day => {
+      if (!fixed.SÁNG[day]) fixed.SÁNG[day] = [];
+      if (!fixed.CHIỀU[day]) fixed.CHIỀU[day] = [];
+    });
 
-  //console.log("✅ Fixed schedule:", fixed);
-  return fixed;
-};
+    //console.log("✅ Fixed schedule:", fixed);
+    return fixed;
+  };
 
   // Cập nhật schedule cho giáo viên trong contextRows
   const updateScheduleInContext = (gvName, newSchedule) => {
@@ -216,18 +241,27 @@ const getGVSchedule = (hoTen, selectedFileId, tkbAllTeachers) => {
     setSelectedMon(gv ? (gv.monHoc || []).join(", ") : "");
   }, [selectedGV, rows, tkbAllTeachers, currentDocId]);
 
-  const convertHoTenToId = (hoTen) => {
-    return hoTen
-      .normalize("NFD") // tách dấu tiếng Việt
-      .replace(/[\u0300-\u036f]/g, "") // xóa dấu
+  
+
+  const getVietTatMon = (mon, vietTatMon = {}) => {
+    const key = String(mon || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
-      .replace(/\s+/g, "_"); // thay khoảng trắng bằng _
+      .trim();
+
+    if (key === "am nhac") return "AN";
+
+    return vietTatMon[mon] || "";
   };
 
   const fetchPhanCongLop = async (hoTen) => {
     try {
-      const docId = convertHoTenToId(hoTen); // chuyển tên thành ID
-      const snapshot = await getDoc(doc(db, "PHANCONG_2025-2026", docId));
+      const docId = convertHoTenToId(hoTen);
+      const snapshot = await getDoc(
+        doc(db, "PHANCONG_2025-2026", docId)
+      );
+
       const data = snapshot.data();
 
       if (!data || !data.phanCong) {
@@ -236,26 +270,58 @@ const getGVSchedule = (hoTen, selectedFileId, tkbAllTeachers) => {
       }
 
       const monHoc = data.monDay || [];
-      const vietTatMon = data.vietTatMon || {}; // lấy từ điển viết tắt đã lưu
+
       setSelectedMon(monHoc.join(", "));
+
+      // Tạo viết tắt chuẩn từ tên môn, không sử dụng mã cũ trong Firestore
+      const getVietTatMonMoi = (mon) => {
+        const key = String(mon || "")
+          .normalize("NFC")
+          .trim()
+          .toLowerCase();
+
+        const mapping = {
+          "công nghệ": "CN",
+          "âm nhạc": "AN",
+          "mĩ thuật": "MT",
+          "mỹ thuật": "MT",
+          "đạo đức": "ĐĐ",
+          "thể dục": "TD",
+          "tin học": "",
+          "tnxh": "TNXH",
+          "hđtn": "HĐTN"
+        };
+
+        return mapping[key] ?? String(mon || "").trim().toUpperCase();
+      };
 
       let allLop = [];
 
       if (monHoc.length > 1) {
-        // Nếu giáo viên dạy nhiều môn → gắn viết tắt từ dữ liệu đã lưu
+        // GV dạy nhiều môn: lấy lớp theo từng môn
         allLop = monHoc.flatMap(mon => {
-          const vietTat = vietTatMon[mon] || ""; // dùng từ điển thay vì tự sinh
           const dsLop = data.phanCong[mon] || [];
-          return dsLop.map(lop => `${lop} (${vietTat})`);
+          const vietTat = getVietTatMonMoi(mon);
+
+          return dsLop.map(lop => {
+            const tenLop = String(lop).trim();
+
+            // Tin học không thêm hậu tố
+            return vietTat
+              ? `${tenLop} (${vietTat})`
+              : tenLop;
+          });
         });
       } else {
-        // Nếu chỉ dạy 1 môn → giữ nguyên tên lớp
+        // GV chỉ dạy một môn: giữ nguyên tên lớp
         const onlyMon = monHoc[0];
         allLop = data.phanCong[onlyMon] || [];
       }
 
       const uniqueLop = Array.from(new Set(allLop));
+
       setLopOptions(uniqueLop);
+
     } catch (err) {
       console.error("Lỗi khi lấy phân công lớp:", err);
       setLopOptions([]);
@@ -282,527 +348,219 @@ const getGVSchedule = (hoTen, selectedFileId, tkbAllTeachers) => {
     return total;
   };
 
-  const saveTKB_GVBM = async () => {
-    if (!currentDocId) {
-      alert("⚠️ Chưa mở file nào để lưu!");
-      return;
+  // Nhận prop setSaving, setProgress từ App.jsx (nếu có)
+const handleSaveTKB_GVBM = useCallback(() => {
+  return saveTKB_GVBM({
+    db,
+    currentDocId,
+    selectedGV,
+    rows,
+    days,
+    periodsBySession,
+    schedule,
+    contextSchedule,
+    convertHoTenToId,
+    setSaving,
+    setProgress,
+    setTkbAllTeachers,
+    setContextSchedule,
+  });
+}, [
+  currentDocId,
+  selectedGV,
+  rows,
+  schedule,
+  contextSchedule,
+  setSaving,
+  setProgress,
+  setTkbAllTeachers,
+  setContextSchedule,
+]);
+
+const handleSaveAsTKB_GVBM = useCallback(
+  (newDocId) => {
+    return saveAsTKB_GVBM(newDocId, {
+      db,
+      currentDocId,
+      tkbAllTeachers,
+      contextSchedule,
+      setSaving,
+      setProgress,
+      setCurrentDocId,
+      setLocalDocId,
+      setOpenFileName,
+      setTkbAllTeachers,
+      setChangedCells,
+    });
+  },
+  [
+    currentDocId,
+    tkbAllTeachers,
+    contextSchedule,
+    setSaving,
+    setProgress,
+    setCurrentDocId,
+    setOpenFileName,
+    setTkbAllTeachers,
+  ]
+);
+
+  // 3. Đăng ký handler lên App.jsx
+  useEffect(() => {
+    if (setSaveHandler) {
+      setSaveHandler(() => handleSaveTKB_GVBM);
     }
+  }, [setSaveHandler, handleSaveTKB_GVBM]);
 
-    const start = performance.now();
-    setSaving(true);
-    setProgress(10);
+  useEffect(() => {
+    if (setSaveAsHandler) {
+      setSaveAsHandler(() => handleSaveAsTKB_GVBM);
+    }
+  }, [setSaveAsHandler, handleSaveAsTKB_GVBM]);
 
-    try {
-      const gvId = convertHoTenToId(selectedGV);
+  function tachLop(value) {
+    if (!value) return null;
+    const m = value.match(/^([^( -]+)/);
+    return m ? m[1].trim() : value.trim();
+  }
 
-      // === Helper: tạo bảng rỗng cho 1 lớp ===
-      const buildEmptySchedule = () => ({
-        SÁNG: Object.fromEntries(days.map(d => [d, Array(periodsBySession["SÁNG"].length).fill("")])),
-        CHIỀU: Object.fromEntries(days.map(d => [d, Array(periodsBySession["CHIỀU"].length).fill("")])),
-      });
+  // Hàm kiểm tra GV có dạy block ≥ 2 tiết liên tiếp trong lớp đó
+  function laBlockLienTiep(buoi, ngay, lop, gv, scheduleMap) {
+    const tietKeys = Object.keys(scheduleMap[buoi][ngay]).map(Number).sort((a,b)=>a-b);
+    for (let i = 0; i < tietKeys.length - 1; i++) {
+      const t1 = tietKeys[i], t2 = tietKeys[i+1];
+      const arr1 = scheduleMap[buoi][ngay][t1] || [];
+      const arr2 = scheduleMap[buoi][ngay][t2] || [];
+      const d1 = arr1.some(a => a.gv === gv && tachLop(a.value) === lop);
+      const d2 = arr2.some(a => a.gv === gv && tachLop(a.value) === lop);
+      if (d1 && d2) return true; // có block ≥ 2 tiết
+    }
+    return false;
+  }
 
-      // === Helper: so sánh slot nhanh ===
-      const isEqualSlot = (a, b) =>
-        (a?.class || "") === (b?.class || "") &&
-        (a?.subject || "") === (b?.subject || "") &&
-        (a?.period || null) === (b?.period || null);
+  // Hàm đề xuất tiết trống cho GV và lớp (có chấm điểm & giữ chỗ)
+  function deXuatChoTrong(gv, lop, scheduleMap) {
+    const BUOIS = ["SÁNG", "CHIỀU"];
+    const NGAYS  = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"];
 
-      // === Lấy danh sách môn của GV ===
-      let monDay = rows.find(r => r.hoTen === selectedGV)?.monDay || [];
-      if (monDay.length === 0) {
-        try {
-          const gvDoc = await getDoc(doc(db, "GVBM_2025-2026", gvId));
-          if (gvDoc.exists()) monDay = gvDoc.data().monDay || [];
-        } catch (e) {
-          console.warn("⚠️ Không lấy được monDay từ GVBM:", e);
+    const maxTiet = (buoi) => (buoi.toUpperCase() === "SÁNG" ? 4 : 3);
+    const getArr = (buoi, ngay, tiet) =>
+      (scheduleMap[buoi] && scheduleMap[buoi][ngay] && scheduleMap[buoi][ngay][tiet]) || [];
+
+    const slotsGV = [];
+    for (const buoi of BUOIS) {
+      for (const ngay of NGAYS) {
+        for (let tiet = 0; tiet < maxTiet(buoi); tiet++) {
+          const arr = getArr(buoi, ngay, tiet);
+          if (arr.some(a => a.gv === gv)) {
+            slotsGV.push({ buoi, ngay, tiet });
+          }
         }
       }
+    }
 
-      // Bảng viết tắt → môn
-      const vietTatToMon = Object.fromEntries(
-        monDay
-          .map(mon => {
-            const vt = mon.split(" ").map(t => t[0] || "").join("").toUpperCase();
-            return [vt, mon];
-          })
-          .filter(([vt]) => vt)
-      );
-      const normalize = s =>
-        String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-      const hasTin = monDay.map(normalize).includes("tin hoc");
+    const buoiUuTien = slotsGV[0]?.buoi || null;
+    const ngayUuTien = slotsGV[0]?.ngay || null;
 
-      const inferSubject = (provided, lop) => {
-        if (provided?.trim()) return vietTatToMon[provided.trim().toUpperCase()] || provided;
-        if (monDay.length === 1) return monDay[0];
-        if (hasTin) return monDay.find(m => normalize(m) === "tin hoc") || "Tin học";
-        return monDay[0] || "";
-      };
+    function slotHopLe(buoi, ngay, tiet) {
+      if (buoi === "SÁNG" && ngay === "Thứ 2" && tiet === 0) return false;
+      const arr = getArr(buoi, ngay, tiet);
+      const hasGV    = arr.some(a => a.gv === gv);
+      const hasClass = arr.some(a => tachLop(a.value) === lop);
+      return !hasGV && !hasClass;
+    }
 
-      // === Lấy dữ liệu cũ GV ===
-      const fileRefGVBM = doc(db, "TKB_GVBM", currentDocId);
-      const snapGVBM = await getDoc(fileRefGVBM);
-      const oldDataGVBM = snapGVBM.exists() ? snapGVBM.data() : { tkb: {} };
-      const oldTkbGV = oldDataGVBM.tkb?.[gvId] || {};
+    function scoreSlot(buoi, ngay, tiet) {
+      let score = 0;
+      if (buoiUuTien && buoi === buoiUuTien) score += 3;
+      if (ngayUuTien && ngay === ngayUuTien) score += 2;
 
-      let updatedContextGVCN = { ...(contextSchedule || {}) };
-      const batch = writeBatch(db);
-      const changedClasses = new Map();
-      let anyChange = false;
+      const sameDaySameBuoi = slotsGV.filter(s => s.buoi === buoi && s.ngay === ngay);
+      if (sameDaySameBuoi.length) {
+        const minDist = Math.min(...sameDaySameBuoi.map(s => Math.abs(s.tiet - tiet)));
+        if (minDist === 1) score += 2;
+        else if (minDist === 2) score += 1;
+      }
+      return score;
+    }
 
-      // === Duyệt tất cả buổi/ngày/tiết ===
-      for (const sessionLabel of ["SÁNG", "CHIỀU"]) {
-        const sessionKey = sessionLabel === "SÁNG" ? "morning" : "afternoon";
-        const numPeriods = periodsBySession[sessionLabel].length;
+    const candidates = [];
+    for (const buoi of BUOIS) {
+      for (const ngay of NGAYS) {
+        for (let tiet = 0; tiet < maxTiet(buoi); tiet++) {
+          if (slotHopLe(buoi, ngay, tiet)) {
+            candidates.push({ buoi, ngay, tiet, score: scoreSlot(buoi, ngay, tiet) });
+          }
+        }
+      }
+    }
 
-        for (const day of days) {
-          const newArr = (schedule[sessionLabel]?.[day] || Array(numPeriods).fill(null)).map(
-            (val, idx) => {
-              if (!val) return null;
-              if (typeof val === "object") {
-                const cls = (val.class || "").trim();
-                if (!cls) return null;
-                const subj = val.subject?.trim()
-                  ? inferSubject(val.subject, cls)
-                  : inferSubject("", cls);
-                return { class: cls, subject: subj, period: idx + 1 };
-              }
-              if (typeof val === "string") {
-                const raw = val.trim();
-                if (!raw) return null;
-                const m = raw.match(/^(.+?)\s*\((.+?)\)$/);
-                if (m) {
-                  const lop = m[1].trim();
-                  const vt = m[2].trim().toUpperCase();
-                  return { class: lop, subject: vietTatToMon[vt] || inferSubject("", lop), period: idx + 1 };
-                }
-                return { class: raw, subject: inferSubject("", raw), period: idx + 1 };
-              }
-              return null;
-            }
-          );
+    if (candidates.length === 0) return "❌ Không còn slot trống phù hợp";
 
-          const oldArr = oldTkbGV?.[day]?.[sessionKey] || Array(numPeriods).fill(null);
+    candidates.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.buoi !== b.buoi) return a.buoi === "SÁNG" ? -1 : 1;
+      if (a.ngay !== b.ngay) return NGAYS.indexOf(a.ngay) - NGAYS.indexOf(b.ngay);
+      return a.tiet - b.tiet;
+    });
 
-          newArr.forEach((newSlot, idx) => {
-            const oldSlot = oldArr[idx] || null;
-            if (!isEqualSlot(oldSlot, newSlot)) {
-              if (!oldTkbGV[day]) oldTkbGV[day] = {};
-              if (!oldTkbGV[day][sessionKey]) oldTkbGV[day][sessionKey] = [...oldArr];
-              oldTkbGV[day][sessionKey][idx] = newSlot;
-              anyChange = true;
+    const chosen = candidates[0];
 
-              const cls = newSlot?.class || oldSlot?.class;
-              if (cls) {
-                if (!updatedContextGVCN[cls]) updatedContextGVCN[cls] = buildEmptySchedule();
-                updatedContextGVCN[cls][sessionLabel][day][idx] = newSlot?.subject || "";
-                changedClasses.set(cls, updatedContextGVCN[cls]);
-              }
+    // ✅ Bỏ giữ chỗ trong scheduleMap, chỉ trả kết quả
+    return `${chosen.buoi} ${chosen.ngay} tiết ${chosen.tiet + 1}`;
+  }
+
+  // 1. Thêm state để lưu conflicts
+  const [conflicts, setConflicts] = useState([]); 
+  const [showConflicts, setShowConflicts] = useState(false); // điều khiển hiển thị card
+
+  function parseUpdateSuggestions(conflictStr) {
+    const lines = conflictStr.split("\n");
+    const classMatch = conflictStr.match(/Lớp (\S+)/); // lấy tên lớp từ dòng đầu
+    const lop = classMatch ? classMatch[1] : null;
+
+    const suggestions = [];
+    lines.forEach(line => {
+      const match = line.match(/- (.+):\s*👉\s*(.+)/);
+      if (match && lop) {
+        const gv = match[1].trim();
+        const target = match[2].trim();
+        const targetMatch = target.match(/(SÁNG|CHIỀU)\s+(Thứ \d)\s+tiết (\d+)/);
+        if (targetMatch) {
+          suggestions.push({
+            gv,
+            lop,  // ghi lớp chứ không phải GV
+            to: {
+              session: targetMatch[1],
+              day: targetMatch[2],
+              period: parseInt(targetMatch[3]) - 1
             }
           });
         }
       }
-
-      // === Nếu có thay đổi → commit ===
-      if (anyChange) {
-        batch.set(
-          fileRefGVBM,
-          {
-            ...oldDataGVBM,
-            tkb: { ...(oldDataGVBM.tkb || {}), [gvId]: oldTkbGV },
-            updatedAt: new Date(),
-          },
-          { merge: true }
-        );
-
-        const fileRefGVCN = doc(db, "TKB_GVCN", currentDocId);
-        const snapGVCN = await getDoc(fileRefGVCN);
-
-        if (snapGVCN.exists()) {
-          batch.set(fileRefGVCN, Object.fromEntries(changedClasses), { merge: true });
-        } else {
-          const fullEmpty = Object.fromEntries(
-            Object.keys(contextSchedule || {}).map(c => [c, buildEmptySchedule()])
-          );
-          batch.set(fileRefGVCN, { ...fullEmpty, ...updatedContextGVCN });
-        }
-
-        await batch.commit();
-      }
-
-      // === Update state React ===
-      setTkbAllTeachers?.(prev => ({
-        ...(prev || {}),
-        [currentDocId]: { ...(prev?.[currentDocId] || {}), [gvId]: oldTkbGV },
-      }));
-      setContextSchedule?.(updatedContextGVCN);
-
-      setProgress(100);
-      //console.log(`⏱️ Thời gian lưu: ${(performance.now() - start).toFixed(1)}ms`);
-    } catch (err) {
-      console.error("❌ Lỗi lưu GV:", err);
-      alert("❌ Save GVBM - Lưu thất bại. Xem console để biết chi tiết.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-const saveAsTKB_GVBM = async (newDocId) => {
-  if (!newDocId) {
-    alert("⚠️ Chưa nhập tên file mới để lưu!");
-    return;
-  }
-
-  const start = performance.now();
-  setSaving(true);
-  setProgress(10);
-
-  try {
-    // === 1. Cập nhật context từ changedCells ===
-    const updatedGVs = {};
-    const allGVs = [...new Set(changedCells.map(c => c.gvId))];
-
-    for (const gvId of allGVs) {
-      const oldTkbGV = tkbAllTeachers[currentDocId]?.[gvId] || {};
-      const newTkbGV = {};
-
-      for (const day in oldTkbGV) {
-        const { morning, afternoon } = oldTkbGV[day] || {};
-        newTkbGV[day] = {
-          morning: Array.isArray(morning) ? [...morning] : Array(5).fill(null),
-          afternoon: Array.isArray(afternoon) ? [...afternoon] : Array(4).fill(null),
-        };
-      }
-
-      const gvChanges = changedCells.filter(c => c.gvId === gvId);
-      gvChanges.forEach(change => {
-        const { day, session, period, className } = change;
-        const sessionKey = session === "morning" ? "morning" : "afternoon";
-        const periodIndex = period - 1;
-
-        if (!newTkbGV[day]) {
-          newTkbGV[day] = {
-            morning: Array(5).fill(null),
-            afternoon: Array(4).fill(null),
-          };
-        }
-
-        if (periodIndex >= 0 && periodIndex < newTkbGV[day][sessionKey].length) {
-          let cls = "", subject = "";
-          if (className?.includes("|")) {
-            [cls, subject] = className.split("|").map(s => s.trim());
-          } else {
-            const match = className?.match(/^(.+?)\s*\(([^)]+)\)$/);
-            if (match) {
-              cls = match[1].trim();
-              subject = match[2].trim();
-            } else {
-              cls = className?.trim() || "";
-              subject = "";
-            }
-          }
-
-          const cleanedClass = cls?.trim();
-          const cleanedSubject = subject?.trim();
-
-          // Nếu cả class và subject đều rỗng → xóa tiết
-          if (!cleanedClass && !cleanedSubject) {
-            newTkbGV[day][sessionKey][periodIndex] = null;
-          } else {
-            newTkbGV[day][sessionKey][periodIndex] = {
-              class: cleanedClass || "",
-              subject: cleanedSubject || "",
-              period
-            };
-          }
-        }
-      });
-
-      updatedGVs[gvId] = newTkbGV;
-    }
-
-    // === 2. Cập nhật context tkbAllTeachers ===
-    const fullGVBM = {
-      ...(tkbAllTeachers[currentDocId] || {}),
-      ...updatedGVs,
-    };
-
-    setTkbAllTeachers(prev => {
-      const updated = {
-        ...(prev || {}),
-        [newDocId]: {
-          ...(prev?.[currentDocId] || {}),
-          ...updatedGVs,
-        },
-      };
-      // ✅ Lưu ngay từ bản context mới
-      const fileRef = doc(db, "TKB_GVBM", newDocId);
-      setDoc(fileRef, {
-        tkb: updated[newDocId],
-        updatedAt: new Date(),
-      });
-      return updated;
     });
 
-    setChangedCells([]);
-
-    // === 4. Cập nhật trạng thái giao diện ===
-    setLocalDocId(newDocId);
-    setOpenFileName(newDocId);
-    setProgress(100);
-
-    //alert(`✅ SaveAs-Test GVBM thành công: ${newDocId}`);
-    //console.log(`⏱️ Thời gian lưu: ${(performance.now() - start).toFixed(1)}ms`);
-  } catch (err) {
-    console.error("❌ Lỗi khi lưu bản sao GVBM:", err);
-    alert("❌ Lưu thất bại. Xem console để biết chi tiết.");
-  } finally {
-    setSaving(false);
-  }
-};
-
-// Truyền qua App.jsx
-
-useEffect(() => {
-  if (
-    setSaveHandler &&
-    selectedGV &&
-    currentDocId &&
-    rows.length > 0 &&
-    schedule &&
-    Object.keys(schedule).length > 0
-  ) {
-    setSaveHandler(() => saveTKB_GVBM);
-  }
-}, [setSaveHandler, selectedGV, currentDocId, rows, schedule]);
-
-useEffect(() => {
-  if (setSaveAsHandler) {
-    setSaveAsHandler(() => (docId) => saveAsTKB_GVBM(docId));
-  }
-}, [setSaveAsHandler]);
-
-function tachLop(value) {
-  if (!value) return null;
-  const m = value.match(/^([^( -]+)/);
-  return m ? m[1].trim() : value.trim();
-}
-
-// Hàm kiểm tra GV có dạy block ≥ 2 tiết liên tiếp trong lớp đó
-function laBlockLienTiep(buoi, ngay, lop, gv, scheduleMap) {
-  const tietKeys = Object.keys(scheduleMap[buoi][ngay]).map(Number).sort((a,b)=>a-b);
-  for (let i = 0; i < tietKeys.length - 1; i++) {
-    const t1 = tietKeys[i], t2 = tietKeys[i+1];
-    const arr1 = scheduleMap[buoi][ngay][t1] || [];
-    const arr2 = scheduleMap[buoi][ngay][t2] || [];
-    const d1 = arr1.some(a => a.gv === gv && tachLop(a.value) === lop);
-    const d2 = arr2.some(a => a.gv === gv && tachLop(a.value) === lop);
-    if (d1 && d2) return true; // có block ≥ 2 tiết
-  }
-  return false;
-}
-
-// Hàm đề xuất tiết trống cho GV và lớp (có chấm điểm & giữ chỗ)
-function deXuatChoTrong(gv, lop, scheduleMap) {
-  const BUOIS = ["SÁNG", "CHIỀU"];
-  const NGAYS  = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"];
-
-  const maxTiet = (buoi) => (buoi.toUpperCase() === "SÁNG" ? 4 : 3);
-  const getArr = (buoi, ngay, tiet) =>
-    (scheduleMap[buoi] && scheduleMap[buoi][ngay] && scheduleMap[buoi][ngay][tiet]) || [];
-
-  const slotsGV = [];
-  for (const buoi of BUOIS) {
-    for (const ngay of NGAYS) {
-      for (let tiet = 0; tiet < maxTiet(buoi); tiet++) {
-        const arr = getArr(buoi, ngay, tiet);
-        if (arr.some(a => a.gv === gv)) {
-          slotsGV.push({ buoi, ngay, tiet });
-        }
-      }
-    }
+    return suggestions;
   }
 
-  const buoiUuTien = slotsGV[0]?.buoi || null;
-  const ngayUuTien = slotsGV[0]?.ngay || null;
+  function applyConflictUpdates(schedule, conflicts) {
+    const newSchedule = JSON.parse(JSON.stringify(schedule));
 
-  function slotHopLe(buoi, ngay, tiet) {
-    if (buoi === "SÁNG" && ngay === "Thứ 2" && tiet === 0) return false;
-    const arr = getArr(buoi, ngay, tiet);
-    const hasGV    = arr.some(a => a.gv === gv);
-    const hasClass = arr.some(a => tachLop(a.value) === lop);
-    return !hasGV && !hasClass;
-  }
+    conflicts.forEach(conflict => {
+      const suggestions = parseUpdateSuggestions(conflict); // { gv, lop, to }
 
-  function scoreSlot(buoi, ngay, tiet) {
-    let score = 0;
-    if (buoiUuTien && buoi === buoiUuTien) score += 3;
-    if (ngayUuTien && ngay === ngayUuTien) score += 2;
-
-    const sameDaySameBuoi = slotsGV.filter(s => s.buoi === buoi && s.ngay === ngay);
-    if (sameDaySameBuoi.length) {
-      const minDist = Math.min(...sameDaySameBuoi.map(s => Math.abs(s.tiet - tiet)));
-      if (minDist === 1) score += 2;
-      else if (minDist === 2) score += 1;
-    }
-    return score;
-  }
-
-  const candidates = [];
-  for (const buoi of BUOIS) {
-    for (const ngay of NGAYS) {
-      for (let tiet = 0; tiet < maxTiet(buoi); tiet++) {
-        if (slotHopLe(buoi, ngay, tiet)) {
-          candidates.push({ buoi, ngay, tiet, score: scoreSlot(buoi, ngay, tiet) });
-        }
-      }
-    }
-  }
-
-  if (candidates.length === 0) return "❌ Không còn slot trống phù hợp";
-
-  candidates.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.buoi !== b.buoi) return a.buoi === "SÁNG" ? -1 : 1;
-    if (a.ngay !== b.ngay) return NGAYS.indexOf(a.ngay) - NGAYS.indexOf(b.ngay);
-    return a.tiet - b.tiet;
-  });
-
-  const chosen = candidates[0];
-
-  // ✅ Bỏ giữ chỗ trong scheduleMap, chỉ trả kết quả
-  return `${chosen.buoi} ${chosen.ngay} tiết ${chosen.tiet + 1}`;
-}
-
-// 1. Thêm state để lưu conflicts
-const [conflicts, setConflicts] = useState([]); 
-const [showConflicts, setShowConflicts] = useState(false); // điều khiển hiển thị card
-
-function parseUpdateSuggestions(conflictStr) {
-  const lines = conflictStr.split("\n");
-  const classMatch = conflictStr.match(/Lớp (\S+)/); // lấy tên lớp từ dòng đầu
-  const lop = classMatch ? classMatch[1] : null;
-
-  const suggestions = [];
-  lines.forEach(line => {
-    const match = line.match(/- (.+):\s*👉\s*(.+)/);
-    if (match && lop) {
-      const gv = match[1].trim();
-      const target = match[2].trim();
-      const targetMatch = target.match(/(SÁNG|CHIỀU)\s+(Thứ \d)\s+tiết (\d+)/);
-      if (targetMatch) {
-        suggestions.push({
-          gv,
-          lop,  // ghi lớp chứ không phải GV
-          to: {
-            session: targetMatch[1],
-            day: targetMatch[2],
-            period: parseInt(targetMatch[3]) - 1
-          }
-        });
-      }
-    }
-  });
-
-  return suggestions;
-}
-
-function applyConflictUpdates(schedule, conflicts) {
-  const newSchedule = JSON.parse(JSON.stringify(schedule));
-
-  conflicts.forEach(conflict => {
-    const suggestions = parseUpdateSuggestions(conflict); // { gv, lop, to }
-
-    suggestions.forEach(({ gv, lop, to }) => {
-      let oldValue = lop;
-      let fromPos = null;
-
-      // 1. Tìm vị trí slot cũ và lấy giá trị đầy đủ
-      for (const session of ["SÁNG", "CHIỀU"]) {
-        for (const day of days) {
-          if (Array.isArray(newSchedule[session][day])) {
-            for (let i = 0; i < newSchedule[session][day].length; i++) {
-              const slot = newSchedule[session][day][i];
-              if (typeof slot === "string" && slot.includes(lop)) {
-                oldValue = slot;
-                fromPos = { session, day, period: i };
-                break;
-              }
-            }
-          }
-          if (fromPos) break;
-        }
-        if (fromPos) break;
-      }
-
-      // 2. Xóa slot cũ nếu tìm thấy
-      if (fromPos) {
-        newSchedule[fromPos.session][fromPos.day][fromPos.period] = "";
-      }
-
-      // 3. Khởi tạo slot mới nếu chưa có
-      if (!Array.isArray(newSchedule[to.session][to.day])) {
-        newSchedule[to.session][to.day] = Array(periodsBySession[to.session].length).fill("");
-      }
-
-      // 4. Ghi giá trị đầy đủ vào slot mới
-      newSchedule[to.session][to.day][to.period] = oldValue || "";
-    });
-  });
-
-  // 5. Làm sạch toàn bộ lịch
-  ["SÁNG", "CHIỀU"].forEach(session => {
-    days.forEach(day => {
-      if (!Array.isArray(newSchedule[session][day])) {
-        newSchedule[session][day] = Array(periodsBySession[session].length).fill("");
-      }
-      newSchedule[session][day] = newSchedule[session][day].map(slot => slot || "");
-    });
-  });
-
-  return newSchedule;
-}
-
-const handleUpdateConflicts = async () => {
-  if (!window.confirm("⚠️ Bạn có chắc chắn muốn áp dụng các đề xuất trên vào TKB?")) {
-    //console.log("Người dùng hủy cập nhật");
-    return;
-  }
-
-  try {
-    setUpdating(true);   // bắt đầu cập nhật
-    setProgress(0);      // reset tiến trình
-
-    // 1️⃣ Ghi Firestore cho từng GV trong conflicts
-    for (let cIndex = 0; cIndex < conflicts.length; cIndex++) {
-      const conflict = conflicts[cIndex];
-      const suggestions = parseUpdateSuggestions(conflict);
-
-      for (let sIndex = 0; sIndex < suggestions.length; sIndex++) {
-        const { gv, lop, to } = suggestions[sIndex];
-        if (!gv || !lop || !to || !to.session || !to.day || typeof to.period !== "number") continue;
-
-        const docIdGV = convertHoTenToId(gv);
-        const gvRef = doc(db, "TKB_GVBM_2025-2026", docIdGV);
-        const gvSnap = await getDoc(gvRef);
-
-        const gvData = gvSnap.exists()
-          ? gvSnap.data()
-          : { schedule: JSON.parse(JSON.stringify(defaultSchedule)), hoTen: gv };
-
-        if (!gvData.schedule[to.session]) gvData.schedule[to.session] = {};
-        if (!Array.isArray(gvData.schedule[to.session][to.day])) {
-          gvData.schedule[to.session][to.day] = Array(periodsBySession[to.session].length).fill("");
-        }
-
+      suggestions.forEach(({ gv, lop, to }) => {
         let oldValue = lop;
         let fromPos = null;
+
+        // 1. Tìm vị trí slot cũ và lấy giá trị đầy đủ
         for (const session of ["SÁNG", "CHIỀU"]) {
           for (const day of days) {
-            const arr = gvData.schedule[session]?.[day];
-            if (Array.isArray(arr)) {
-              for (let i = 0; i < arr.length; i++) {
-                if (arr[i]?.includes(lop)) {
-                  oldValue = arr[i];
+            if (Array.isArray(newSchedule[session][day])) {
+              for (let i = 0; i < newSchedule[session][day].length; i++) {
+                const slot = newSchedule[session][day][i];
+                if (typeof slot === "string" && slot.includes(lop)) {
+                  oldValue = slot;
                   fromPos = { session, day, period: i };
                   break;
                 }
@@ -813,309 +571,686 @@ const handleUpdateConflicts = async () => {
           if (fromPos) break;
         }
 
-        gvData.schedule[to.session][to.day][to.period] = oldValue || "";
+        // 2. Xóa slot cũ nếu tìm thấy
         if (fromPos) {
-          gvData.schedule[fromPos.session][fromPos.day][fromPos.period] = "";
+          newSchedule[fromPos.session][fromPos.day][fromPos.period] = "";
         }
 
-        const totalTiet = Object.values(gvData.schedule).reduce((sumBuoi, buoiObj) => {
-          return sumBuoi + Object.values(buoiObj).reduce((sumDay, dayArr) => {
-            return sumDay + dayArr.filter(s => s && s.trim() !== "").length;
+        // 3. Khởi tạo slot mới nếu chưa có
+        if (!Array.isArray(newSchedule[to.session][to.day])) {
+          newSchedule[to.session][to.day] = Array(periodsBySession[to.session].length).fill("");
+        }
+
+        // 4. Ghi giá trị đầy đủ vào slot mới
+        newSchedule[to.session][to.day][to.period] = oldValue || "";
+      });
+    });
+
+    // 5. Làm sạch toàn bộ lịch
+    ["SÁNG", "CHIỀU"].forEach(session => {
+      days.forEach(day => {
+        if (!Array.isArray(newSchedule[session][day])) {
+          newSchedule[session][day] = Array(periodsBySession[session].length).fill("");
+        }
+        newSchedule[session][day] = newSchedule[session][day].map(slot => slot || "");
+      });
+    });
+
+    return newSchedule;
+  }
+
+  const handleUpdateConflicts = async () => {
+    if (!window.confirm("⚠️ Bạn có chắc chắn muốn áp dụng các đề xuất trên vào TKB?")) {
+      //console.log("Người dùng hủy cập nhật");
+      return;
+    }
+
+    try {
+      setUpdating(true);   // bắt đầu cập nhật
+      setProgress(0);      // reset tiến trình
+
+      // 1️⃣ Ghi Firestore cho từng GV trong conflicts
+      for (let cIndex = 0; cIndex < conflicts.length; cIndex++) {
+        const conflict = conflicts[cIndex];
+        const suggestions = parseUpdateSuggestions(conflict);
+
+        for (let sIndex = 0; sIndex < suggestions.length; sIndex++) {
+          const { gv, lop, to } = suggestions[sIndex];
+          if (!gv || !lop || !to || !to.session || !to.day || typeof to.period !== "number") continue;
+
+          const docIdGV = convertHoTenToId(gv);
+          const gvRef = doc(db, "TKB_GVBM_2025-2026", docIdGV);
+          const gvSnap = await getDoc(gvRef);
+
+          const gvData = gvSnap.exists()
+            ? gvSnap.data()
+            : { schedule: JSON.parse(JSON.stringify(defaultSchedule)), hoTen: gv };
+
+          if (!gvData.schedule[to.session]) gvData.schedule[to.session] = {};
+          if (!Array.isArray(gvData.schedule[to.session][to.day])) {
+            gvData.schedule[to.session][to.day] = Array(periodsBySession[to.session].length).fill("");
+          }
+
+          let oldValue = lop;
+          let fromPos = null;
+          for (const session of ["SÁNG", "CHIỀU"]) {
+            for (const day of days) {
+              const arr = gvData.schedule[session]?.[day];
+              if (Array.isArray(arr)) {
+                for (let i = 0; i < arr.length; i++) {
+                  if (arr[i]?.includes(lop)) {
+                    oldValue = arr[i];
+                    fromPos = { session, day, period: i };
+                    break;
+                  }
+                }
+              }
+              if (fromPos) break;
+            }
+            if (fromPos) break;
+          }
+
+          gvData.schedule[to.session][to.day][to.period] = oldValue || "";
+          if (fromPos) {
+            gvData.schedule[fromPos.session][fromPos.day][fromPos.period] = "";
+          }
+
+          const totalTiet = Object.values(gvData.schedule).reduce((sumBuoi, buoiObj) => {
+            return sumBuoi + Object.values(buoiObj).reduce((sumDay, dayArr) => {
+              return sumDay + dayArr.filter(s => s && s.trim() !== "").length;
+            }, 0);
           }, 0);
-        }, 0);
 
-        await setDoc(gvRef, {
-          hoTen: gvData.hoTen,
-          schedule: gvData.schedule,
-          tongTiet: totalTiet
-        }, { merge: true });
+          await setDoc(gvRef, {
+            hoTen: gvData.hoTen,
+            schedule: gvData.schedule,
+            tongTiet: totalTiet
+          }, { merge: true });
 
-        // cập nhật tiến trình theo từng suggestion
-        const progressValue = Math.round(((cIndex + sIndex / suggestions.length) / conflicts.length) * 50);
-        setProgress(progressValue);
-        await new Promise(res => setTimeout(res, 10)); // delay nhẹ để UI update
+          // cập nhật tiến trình theo từng suggestion
+          const progressValue = Math.round(((cIndex + sIndex / suggestions.length) / conflicts.length) * 50);
+          setProgress(progressValue);
+          await new Promise(res => setTimeout(res, 10)); // delay nhẹ để UI update
+        }
       }
+
+      // 2️⃣ Reload toàn bộ TKB từ Firestore
+      setContextRows([]);
+      const gvbmSnapshot = await getDocs(collection(db, "GVBM_2025-2026"));
+      const gvbmData = gvbmSnapshot.docs.map(docSnap => {
+        const { hoTen, monDay } = docSnap.data();
+        return { hoTen, monHoc: monDay || [], monDay: monDay || [] };
+      });
+
+      const normalizeName = name =>
+        name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, "_");
+
+      const mergedData = await Promise.all(
+        gvbmData.map(async (item, index) => {
+          const docId = normalizeName(item.hoTen);
+          const tkbDoc = await getDoc(doc(db, "TKB_GVBM_2025-2026", docId));
+          const tkbData = tkbDoc.exists() ? tkbDoc.data().schedule || [] : [];
+          setProgress(50 + Math.round(((index + 1) / gvbmData.length) * 50)); // tiến trình 50-100%
+          await new Promise(res => setTimeout(res, 10)); // delay nhẹ
+          return { ...item, stt: index + 1, tkb: tkbData };
+        })
+      );
+
+      mergedData.sort((a, b) => {
+        const monA = Array.isArray(a.monDay) ? a.monDay[0] : a.monDay;
+        const monB = Array.isArray(b.monDay) ? b.monDay[0] : b.monDay;
+        return monA.localeCompare(monB, "vi", { sensitivity: "base" });
+      });
+
+      setContextRows(mergedData);
+
+      const currentGV = mergedData.find(gv => gv.hoTen === selectedGV);
+      if (currentGV) setSchedule(currentGV.tkb);
+
+      setProgress(100); // đảm bảo tiến trình full
+      setUpdateDone(true);
+      //alert("✅ Đã áp dụng các đề xuất xung đột lên Firestore và đồng bộ TKB!");
+    } catch (err) {
+      console.error("❌ Lỗi khi ghi Firestore:", err);
+      alert("❌ Có lỗi khi ghi Firestore. Xem console để kiểm tra chi tiết.");
+    } finally {
+      setUpdating(false); // tắt trạng thái cập nhật
+    }
+  };
+
+
+  const handleCheckSchedule_Dexuat = async () => {
+    if (!currentDocId) {
+      alert("Vui lòng chọn thời khóa biểu!");
+      return;
     }
 
-    // 2️⃣ Reload toàn bộ TKB từ Firestore
-    setContextRows([]);
-    const gvbmSnapshot = await getDocs(collection(db, "GVBM_2025-2026"));
-    const gvbmData = gvbmSnapshot.docs.map(docSnap => {
-      const { hoTen, monDay } = docSnap.data();
-      return { hoTen, monHoc: monDay || [], monDay: monDay || [] };
-    });
+    try {
+      // 1. Lấy thời khóa biểu trực tiếp từ Firestore
+      const scheduleRef = doc(db, "TKB_GVBM", currentDocId);
+      const scheduleSnap = await getDoc(scheduleRef);
 
-    const normalizeName = name =>
-      name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, "_");
+      if (!scheduleSnap.exists()) {
+        alert("Không tìm thấy thời khóa biểu!");
+        return;
+      }
 
-    const mergedData = await Promise.all(
-      gvbmData.map(async (item, index) => {
-        const docId = normalizeName(item.hoTen);
-        const tkbDoc = await getDoc(doc(db, "TKB_GVBM_2025-2026", docId));
-        const tkbData = tkbDoc.exists() ? tkbDoc.data().schedule || [] : [];
-        setProgress(50 + Math.round(((index + 1) / gvbmData.length) * 50)); // tiến trình 50-100%
-        await new Promise(res => setTimeout(res, 10)); // delay nhẹ
-        return { ...item, stt: index + 1, tkb: tkbData };
-      })
-    );
+      const documentData = scheduleSnap.data();
+      const tkb = documentData?.tkb || {};
 
-    mergedData.sort((a, b) => {
-      const monA = Array.isArray(a.monDay) ? a.monDay[0] : a.monDay;
-      const monB = Array.isArray(b.monDay) ? b.monDay[0] : b.monDay;
-      return monA.localeCompare(monB, "vi", { sensitivity: "base" });
-    });
+      // 2. Lấy danh sách giáo viên được phân công
+      const phanCongSnapshot = await getDocs(
+        collection(db, "PHANCONG_2025-2026")
+      );
 
-    setContextRows(mergedData);
+      const allowedTeacherIds = new Set(
+        phanCongSnapshot.docs
+          .filter((item) => {
+            const data = item.data();
 
-    const currentGV = mergedData.find(gv => gv.hoTen === selectedGV);
-    if (currentGV) setSchedule(currentGV.tkb);
+            return (
+              data &&
+              data.phanCong &&
+              typeof data.phanCong === "object" &&
+              Object.keys(data.phanCong).length > 0
+            );
+          })
+          .map((item) => item.id)
+      );
 
-    setProgress(100); // đảm bảo tiến trình full
-    setUpdateDone(true);
-    //alert("✅ Đã áp dụng các đề xuất xung đột lên Firestore và đồng bộ TKB!");
-  } catch (err) {
-    console.error("❌ Lỗi khi ghi Firestore:", err);
-    alert("❌ Có lỗi khi ghi Firestore. Xem console để kiểm tra chi tiết.");
-  } finally {
-    setUpdating(false); // tắt trạng thái cập nhật
-  }
-};
+      // 3. Khởi tạo dữ liệu
+      const scheduleMap = {};
+      const errorsMap = {};
 
-const handleCheckSchedule_Dexuat = () => {
-  if (!currentDocId || !tkbAllTeachers) return;
+      // 4. Duyệt lịch giáo viên
+      for (const gvId of Object.keys(tkb)) {
 
-  const tkb = tkbAllTeachers[currentDocId];
-  if (!tkb) return;
+        // Chỉ kiểm tra giáo viên có phân công
+        if (!allowedTeacherIds.has(gvId)) continue;
 
-  const scheduleMap = {}; // buoi -> ngay -> tiet -> [{ gv, value }]
-  const errorsMap = {};   // key: day|session|periodIndex|class -> mảng { gvName, subject }
+        const gvData = tkb[gvId];
 
-  for (const gvId in tkb) {
-    const gvData = tkb[gvId];
-    for (const day of Object.keys(gvData)) {
-      for (const session of ["morning", "afternoon"]) {
-        const periods = gvData[day]?.[session];
-        if (!Array.isArray(periods)) continue;
+        if (!gvData || typeof gvData !== "object") continue;
 
-        periods.forEach((tiet, idx) => {
-          if (!tiet || !tiet.class) return;
+        const gvName =
+          gvData.hoTen || formatGVName(gvId);
 
-          const lop = tiet.class.trim();
-          const mon = (tiet.subject || "?").trim();
-          const key = `${day}|${session}|${idx}|${lop}`;
+        for (const day of Object.keys(gvData)) {
+          if (!day.startsWith("Thứ")) continue;
 
-          if (!errorsMap[key]) errorsMap[key] = [];
-          errorsMap[key].push({ gvName: formatGVName(gvId), subject: mon });
+          for (const session of ["morning", "afternoon"]) {
+            const periods = gvData[day]?.[session];
 
-          // build scheduleMap để dùng cho đề xuất
-          if (!scheduleMap[session]) scheduleMap[session] = {};
-          if (!scheduleMap[session][day]) scheduleMap[session][day] = {};
-          if (!scheduleMap[session][day][idx]) scheduleMap[session][day][idx] = [];
-          scheduleMap[session][day][idx].push({
-            gv: formatGVName(gvId),
-            value: `${lop} ${mon}`,
+            if (!Array.isArray(periods)) continue;
+
+            periods.forEach((tiet) => {
+              if (!tiet || typeof tiet !== "object" || !tiet.class) {
+                return;
+              }
+
+              const lop = String(tiet.class).trim();
+              const mon = String(tiet.subject || "?").trim();
+              const periodNumber = Number(tiet.period);
+
+              if (
+                !lop ||
+                !Number.isInteger(periodNumber) ||
+                periodNumber <= 0
+              ) {
+                return;
+              }
+
+              // Dùng số tiết thực tế trong Firestore
+              const periodIndex = periodNumber - 1;
+
+              const key = `${day}|${session}|${periodNumber}|${lop}`;
+
+              if (!errorsMap[key]) {
+                errorsMap[key] = [];
+              }
+
+              errorsMap[key].push({
+                gvId,
+                gvName,
+                subject: mon,
+              });
+
+              // Build scheduleMap để dùng cho đề xuất
+              if (!scheduleMap[session]) {
+                scheduleMap[session] = {};
+              }
+
+              if (!scheduleMap[session][day]) {
+                scheduleMap[session][day] = {};
+              }
+
+              if (!scheduleMap[session][day][periodIndex]) {
+                scheduleMap[session][day][periodIndex] = [];
+              }
+
+              scheduleMap[session][day][periodIndex].push({
+                gv: gvName,
+                value: `${lop} ${mon}`,
+              });
+            });
+          }
+        }
+      }
+
+      // 5. Tổng hợp trùng tiết và đề xuất
+      const errorMessages = [];
+
+      for (const key in errorsMap) {
+        const arr = errorsMap[key];
+
+        if (arr.length <= 1) continue;
+
+        const [day, session, periodNumber, lop] = key.split("|");
+
+        const sessionLabel =
+          session === "morning" ? "sáng" : "chiều";
+
+        const gvTrung = arr.map((a) => a.gvName);
+
+        // Tìm giáo viên có tiết liền kề cần giữ nguyên
+        const gvCoBlock = gvTrung.find((gvName) =>
+          laBlockLienTiep(
+            session,
+            day,
+            lop,
+            gvName,
+            scheduleMap
+          )
+        );
+
+        let gvGiuNguyen;
+        let gvCanChuyen;
+
+        if (gvCoBlock) {
+          gvGiuNguyen = gvCoBlock;
+          gvCanChuyen = gvTrung.filter(
+            (gv) => gv !== gvCoBlock
+          );
+        } else {
+          gvGiuNguyen = gvTrung[0];
+          gvCanChuyen = gvTrung.slice(1);
+        }
+
+        let msg =
+          `⚠️ Lớp ${lop} (${sessionLabel} ${day}, tiết ${periodNumber}) có ${arr.length} GV cùng dạy: ${gvTrung.join(", ")}\n`;
+
+        msg += `* Đề xuất\n`;
+        msg += `- ${gvGiuNguyen}: giữ nguyên\n`;
+
+        msg += gvCanChuyen.map((gv) => {
+          const deXuat = deXuatChoTrong(
+            gv,
+            lop,
+            scheduleMap
+          );
+
+          return `- ${gv}: 👉 ${deXuat.replace(/tiết (\d+)/g, "(tiết $1)")}`;
+        }).join("\n");
+
+        errorMessages.push(msg.trim());
+      }
+
+      // 6. Hiển thị kết quả
+      setConflicts(
+        errorMessages.length > 0
+          ? errorMessages
+          : ["✅ Không phát hiện trùng tiết trong TKB"]
+      );
+
+      setShowConflicts(true);
+
+    } catch (error) {
+      console.error("Lỗi kiểm tra và đề xuất thời khóa biểu:", error);
+      alert("Không thể kiểm tra thời khóa biểu. Vui lòng thử lại!");
+    }
+  };
+
+
+  const handleCheckSchedule = async () => {
+    if (!currentDocId) {
+      alert("Vui lòng chọn thời khóa biểu!");
+      return;
+    }
+
+    try {
+      // 1. Lấy dữ liệu thời khóa biểu
+      const scheduleRef = doc(db, "TKB_GVBM", currentDocId);
+      const scheduleSnap = await getDoc(scheduleRef);
+
+      if (!scheduleSnap.exists()) {
+        alert("Không tìm thấy thời khóa biểu!");
+        return;
+      }
+
+      const documentData = scheduleSnap.data();
+      const tkb = documentData?.tkb || {};
+
+      // 2. Lấy danh sách giáo viên được phân công
+      const phanCongSnapshot = await getDocs(
+        collection(db, "PHANCONG_2025-2026")
+      );
+
+      const allowedTeacherIds = new Set(
+        phanCongSnapshot.docs
+          .filter((item) => {
+            const data = item.data();
+
+            // Chỉ lấy giáo viên có dữ liệu phân công thực tế
+            return (
+              data &&
+              data.phanCong &&
+              typeof data.phanCong === "object" &&
+              Object.keys(data.phanCong).length > 0
+            );
+          })
+          .map((item) => item.id)
+      );
+
+      // 3. Gom lịch theo ngày, buổi, tiết và lớp
+      const errorsMap = {};
+
+      for (const gvId of Object.keys(tkb)) {
+        // Chỉ kiểm tra giáo viên có trong danh sách phân công
+        if (!allowedTeacherIds.has(gvId)) continue;
+
+        const gvData = tkb[gvId];
+
+        if (!gvData || typeof gvData !== "object") continue;
+
+        const gvName = gvData.hoTen || formatGVName(gvId);
+
+        for (const day of Object.keys(gvData)) {
+          if (!day.startsWith("Thứ")) continue;
+
+          for (const session of ["morning", "afternoon"]) {
+            const periods = gvData[day]?.[session];
+
+            if (!Array.isArray(periods)) continue;
+
+            periods.forEach((tiet, idx) => {
+              if (!tiet || typeof tiet !== "object" || !tiet.class) {
+                return;
+              }
+
+              const lop = String(tiet.class).trim();
+              const mon = String(tiet.subject || "?").trim();
+              const periodNumber = Number(tiet.period);
+
+              if (
+                !lop ||
+                !Number.isInteger(periodNumber) ||
+                periodNumber <= 0
+              ) {
+                return;
+              }
+
+              const key = `${day}|${session}|${periodNumber}|${lop}`;
+
+              if (!errorsMap[key]) {
+                errorsMap[key] = [];
+              }
+
+              errorsMap[key].push({
+                gvId,
+                gvName,
+                subject: mon,
+              });
+            });
+          }
+        }
+      }
+
+      // 4. Tổng hợp các tiết bị trùng
+      const errorMessages = [];
+
+      for (const key in errorsMap) {
+        const arr = errorsMap[key];
+
+        // Không tính trùng nếu chỉ có một giáo viên
+        if (arr.length <= 1) continue;
+
+        const [day, session, periodNumber, lop] = key.split("|");
+
+        const sessionLabel =
+          session === "morning" ? "sáng" : "chiều";
+
+        let msg =
+          `Lớp ${lop} (${sessionLabel} ${day}, tiết ${periodNumber}) có ${arr.length} GV cùng dạy:\n`;
+
+        arr.forEach((gv) => {
+          msg += `    - ${gv.gvName} (${gv.subject})\n`;
+        });
+
+        errorMessages.push(msg.trim());
+      }
+
+      // 5. Hiển thị kết quả
+      setConflicts(
+        errorMessages.length > 0
+          ? errorMessages
+          : ["✅ Không phát hiện trùng tiết trong TKB"]
+      );
+
+      setShowConflicts(true);
+
+    } catch (error) {
+      console.error("Lỗi kiểm tra thời khóa biểu:", error);
+      alert("Không thể kiểm tra thời khóa biểu. Vui lòng thử lại!");
+    }
+  };
+
+
+  // Hàm chuyển gvId thành tên có dấu
+  const formatGVName = gvId => {
+    const gv = contextRows?.find(r => convertHoTenToId(r.hoTen) === gvId);
+    return gv ? gv.hoTen : gvId;
+  };
+
+  const checkInlineConflict = (sessionLabel, day, period, lopName) => {
+    if (!lopName || !currentDocId || !tkbAllTeachers) return [];
+
+    const sessionKey = sessionLabel === "SÁNG" ? "morning" : "afternoon";
+    const conflicts = [];
+
+    const data = tkbAllTeachers[currentDocId] || {};
+
+    for (const gvId in data) {
+      const schedule = data[gvId];
+      if (!schedule) continue;
+      const dayData = schedule[day];
+      if (!dayData) continue;
+      const buoiData = dayData[sessionKey];
+      if (!Array.isArray(buoiData)) continue;
+
+      buoiData.forEach(slot => {
+        if (!slot) return;
+        if (slot.class === lopName && slot.period === period) {
+          conflicts.push({
+            gvId,
+            lop: slot.class,
+            period: slot.period,
+            day,
+            sessionLabel
           });
-        });
-      }
-    }
-  }
-
-  const errorMessages = [];
-
-  for (const key in errorsMap) {
-    const arr = errorsMap[key];
-    if (arr.length <= 1) continue;
-
-    const [day, session, idx, lop] = key.split("|");
-    const periodNumber = Number(idx) + 1;
-    const sessionLabel = session === "morning" ? "sáng" : "chiều";
-
-    const gvTrung = arr.map(a => a.gvName);
-    const gvCoBlock = gvTrung.find(gvName =>
-      laBlockLienTiep(session, day, lop, gvName, scheduleMap)
-    );
-
-    let gvGiuNguyen, gvCanChuyen;
-    if (gvCoBlock) {
-      gvGiuNguyen = gvCoBlock;
-      gvCanChuyen = gvTrung.filter(gv => gv !== gvCoBlock);
-    } else {
-      gvGiuNguyen = gvTrung[0];
-      gvCanChuyen = gvTrung.slice(1);
+        }
+      });
     }
 
-    let msg = `⚠️ Lớp ${lop} (${sessionLabel} ${day}, tiết ${periodNumber}) có ${arr.length} GV cùng dạy: ${gvTrung.join(", ")}\n`;
-    msg += `* Đề xuất\n`;
-    msg += `- ${gvGiuNguyen}: giữ nguyên\n`;
-    msg += gvCanChuyen.map(gv => {
-      const deXuat = deXuatChoTrong(gv, lop, scheduleMap);
-      return `- ${gv}: 👉 ${deXuat.replace(/tiết (\d+)/g, "(tiết $1)")}`;
-    }).join("\n");
-
-    errorMessages.push(msg.trim());
-  }
-
-  setConflicts(errorMessages.length > 0 ? errorMessages : ["✅ Không phát hiện trùng tiết trong TKB"]);
-  setShowConflicts(true);
-};
-
-const handleCheckSchedule = () => {
-  if (!currentDocId || !tkbAllTeachers) return;
-
-  const tkb = tkbAllTeachers[currentDocId];
-  if (!tkb) return;
-
-  const errorsMap = {}; // key: day|session|periodIndex|class -> mảng { gvName, subject }
-
-  for (const gvId in tkb) {
-    const gvData = tkb[gvId];
-    for (const day of Object.keys(gvData)) {
-      for (const session of ["morning", "afternoon"]) {
-        const periods = gvData[day]?.[session];
-        if (!Array.isArray(periods)) continue;
-
-        periods.forEach((tiet, idx) => {
-          if (!tiet || !tiet.class) return;
-
-          const lop = tiet.class.trim();
-          const mon = (tiet.subject || "?").trim();
-          const key = `${day}|${session}|${idx}|${lop}`;
-
-          if (!errorsMap[key]) errorsMap[key] = [];
-          errorsMap[key].push({ gvName: formatGVName(gvId), subject: mon });
-        });
-      }
-    }
-  }
-
-  const errorMessages = [];
-  for (const key in errorsMap) {
-    const arr = errorsMap[key];
-    if (arr.length <= 1) continue;
-
-    const [day, session, idx, lop] = key.split("|");
-    const periodNumber = Number(idx) + 1;
-    const sessionLabel = session === "morning" ? "sáng" : "chiều";
-
-    let msg = `Lớp ${lop} (${sessionLabel} ${day}, tiết ${periodNumber}) có ${arr.length} GV cùng dạy:\n`;
-    arr.forEach((gv) => {
-      msg += `    - ${gv.gvName} (${gv.subject})\n`;
-    });
-
-    errorMessages.push(msg.trim());
-  }
-
-  setConflicts(errorMessages.length > 0 ? errorMessages : ["✅ Không phát hiện trùng tiết trong TKB"]);
-  setShowConflicts(true);
-};
-
-// Hàm chuyển gvId thành tên có dấu
-const formatGVName = gvId => {
-  const gv = contextRows?.find(r => convertHoTenToId(r.hoTen) === gvId);
-  return gv ? gv.hoTen : gvId;
-};
-
-const checkInlineConflict = (sessionLabel, day, period, lopName) => {
-  if (!lopName || !currentDocId || !tkbAllTeachers) return [];
-
-  const sessionKey = sessionLabel === "SÁNG" ? "morning" : "afternoon";
-  const conflicts = [];
-
-  const data = tkbAllTeachers[currentDocId] || {};
-
-  for (const gvId in data) {
-    const schedule = data[gvId];
-    if (!schedule) continue;
-    const dayData = schedule[day];
-    if (!dayData) continue;
-    const buoiData = dayData[sessionKey];
-    if (!Array.isArray(buoiData)) continue;
-
-    buoiData.forEach(slot => {
-      if (!slot) return;
-      if (slot.class === lopName && slot.period === period) {
-        conflicts.push({
-          gvId,
-          lop: slot.class,
-          period: slot.period,
-          day,
-          sessionLabel
-        });
-      }
-    });
-  }
-
-  return conflicts;
-};
-
-
-const checkInlineConflict_OK = (sessionLabel, day, period, lopName) => {
-  if (!lopName || !currentDocId || !tkbAllTeachers) return [];
-
-  const sessionKey = sessionLabel === "SÁNG" ? "morning" : "afternoon";
-  const conflictsGV = [];
-
-  // Lấy TKB từ context
-  const data = tkbAllTeachers[currentDocId] || {};
-
-  for (const gvId in data) {
-    const schedule = data[gvId];
-    if (!schedule) continue;
-    const dayData = schedule[day];
-    if (!dayData) continue;
-    const buoiData = dayData[sessionKey];
-    if (!Array.isArray(buoiData)) continue;
-
-    buoiData.forEach(slot => {
-      if (!slot) return;
-      if (slot.class === lopName && slot.period === period) {
-        conflictsGV.push(gvId);
-      }
-    });
-  }
-
-  return conflictsGV;
-};
-
-// Dùng để hiển thị tên lớp + hậu tố môn
-const formatClassSubject = (cell, selectedMon) => {
-  if (!cell) return "";
-
-  const lopRaw = typeof cell === "string" ? cell : (cell.class || "");
-  const subjectRaw = typeof cell === "string" ? "" : (cell.subject || "").toLowerCase();
-
-  // Nếu lớp đã có hậu tố → giữ nguyên
-  if (/\(.+\)$/.test(lopRaw)) return lopRaw;
-
-  const mapping = {
-    "công nghệ": "CN",
-    "âm nhạc": "AN",
-    "mĩ thuật": "MT",
-    "mỹ thuật": "MT",
-    "đạo đức": "ĐĐ",
-    "thể dục": "TD",
-    "tin học": ""
+    return conflicts;
   };
 
-  const monList = selectedMon.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-  const isMulti = monList.length > 1;
 
-  if (!isMulti || subjectRaw === "tin học") return lopRaw;
+  const checkInlineConflict_OK = (sessionLabel, day, period, lopName) => {
+    if (!lopName || !currentDocId || !tkbAllTeachers) return [];
 
-  const vietTat = mapping[subjectRaw] || subjectRaw.toUpperCase();
-  return vietTat ? `${lopRaw} (${vietTat})` : lopRaw;
-};
+    const sessionKey = sessionLabel === "SÁNG" ? "morning" : "afternoon";
+    const conflictsGV = [];
 
-const renderScheduleTable = (session) => {
-  const cellWidthTiet = 60;
-  const cellWidthDay = 140;
+    // Lấy TKB từ context
+    const data = tkbAllTeachers[currentDocId] || {};
 
-  const headerCellStyle = {
-    fontWeight: "bold",
-    padding: "4px",
-    bgcolor: "#1976d2",
-    color: "#fff"
+    for (const gvId in data) {
+      const schedule = data[gvId];
+      if (!schedule) continue;
+      const dayData = schedule[day];
+      if (!dayData) continue;
+      const buoiData = dayData[sessionKey];
+      if (!Array.isArray(buoiData)) continue;
+
+      buoiData.forEach(slot => {
+        if (!slot) return;
+        if (slot.class === lopName && slot.period === period) {
+          conflictsGV.push(gvId);
+        }
+      });
+    }
+
+    return conflictsGV;
   };
+
+  const handleImportExcel = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      setLoading(true);
+
+      const {
+        importedTeachers,
+        updatedRows,
+        updatedDocSchedule,
+        firstTeacher,
+        subject,
+        displaySchedule,
+        uniqueClasses,
+        savedTo,
+      } = await buildImportedTKBState({
+        file,
+        convertHoTenToId,
+        existingRows: rows || [],
+        existingScheduleByDoc: tkbAllTeachers || {},
+        currentDocId,
+        days,
+      });
+
+      // === GHI ĐÈ DANH SÁCH GIÁO VIÊN & MÔN DẠY ===
+      setRows(updatedRows);
+      setContextRows(updatedRows);
+
+      // === CẬP NHẬT DANH SÁCH MÔN HỌC ===
+      const nextMonOptions = Array.from(
+        new Set(
+          updatedRows
+            .flatMap((r) => r.monHoc || [])
+            .map(normalizeSubjectName)
+        )
+      ).filter(Boolean);
+
+      setMonOptions(nextMonOptions);
+
+      if (subject) {
+        setSelectedMon(subject);
+      }
+
+      // === CẬP NHẬT LỊCH TẤT CẢ GIÁO VIÊN ĐƯỢC IMPORT ===
+      setTkbAllTeachers((prev) => ({
+        ...(prev || {}),
+        [currentDocId]: updatedDocSchedule,
+      }));
+
+      // === CHỌN GIÁO VIÊN ĐẦU TIÊN ===
+      setSelectedGV(firstTeacher);
+      setSchedule(displaySchedule);
+
+      // === CẬP NHẬT DANH SÁCH LỚP ===
+      setLopOptions(uniqueClasses);
+
+      alert(
+        `Import thành công (đã ghi đè dữ liệu cũ)!\n` +
+          `Môn: ${subject || "Không xác định"}\n` +
+          `Số giáo viên: ${Object.keys(importedTeachers).length}\n` +
+          `Số lớp: ${uniqueClasses.length}\n\n` +
+          `Dữ liệu đã được xử lý (${savedTo}).`
+      );
+
+    } catch (error) {
+      console.error("Lỗi import thời khóa biểu:", error);
+
+      alert(
+        error.message ||
+          "Không thể import thời khóa biểu từ Excel."
+      );
+    } finally {
+      setLoading(false);
+      e.target.value = "";
+    }
+  };
+
+  // Dùng để hiển thị tên lớp + hậu tố môn
+  const formatClassSubject = (cell, selectedMon) => {
+    if (!cell) return "";
+
+    const lopRaw = String(
+      typeof cell === "string" ? cell : cell.class || ""
+    ).trim();
+
+    const subjectRaw = String(
+      typeof cell === "string" ? "" : cell.subject || ""
+    )
+      .normalize("NFC")
+      .trim()
+      .toLowerCase();
+
+    if (!lopRaw) return "";
+
+    // Nếu lớp đã có hậu tố thì giữ nguyên
+    if (/\(.+\)$/.test(lopRaw)) return lopRaw;
+
+    const mapping = {
+      "công nghệ": "CN",
+      "âm nhạc": "AN",
+      "mĩ thuật": "MT",
+      "mỹ thuật": "MT",
+      "đạo đức": "ĐĐ",
+      "đđ": "ĐĐ",
+      "thể dục": "TD",
+      "tin học": "",
+      "tnxh": "TNXH",
+      "hđtn": "HĐTN"
+    };
+
+    const monList = String(selectedMon || "")
+      .split(",")
+      .map(s => s.normalize("NFC").trim().toLowerCase())
+      .filter(Boolean);
+
+    const isMulti = monList.length > 1;
+
+    // Chỉ dạy một môn hoặc môn Tin học: không thêm hậu tố
+    if (!isMulti || subjectRaw === "tin học") {
+      return lopRaw;
+    }
+
+    const vietTat = mapping[subjectRaw] ?? subjectRaw.toUpperCase();
+
+    return vietTat ? `${lopRaw} (${vietTat})` : lopRaw;
+  };
+
+  const renderScheduleTable = (session) => {
+    const cellWidthTiet = 60;
+    const cellWidthDay = 140;
+
+    const headerCellStyle = {
+      fontWeight: "bold",
+      padding: "4px",
+      bgcolor: "#1976d2",
+      color: "#fff"
+    };
 
   const optionItems = (lopOptions || [])
     .map(lop => ({ value: lop, label: lop.replace(/\s*\(TH\)$/, "") }))
@@ -1156,69 +1291,150 @@ const renderScheduleTable = (session) => {
                     "mỹ thuật": "MT",
                     "đạo đức": "ĐĐ",
                     "thể dục": "TD",
-                    "tin học": "TH"
+                    "tin học": "TH",
+                    "tnxh": "TNXH",
+                    "hđtn": "HĐTN"
                   };
 
                   const findBestOption = (rc) => {
                     const opts = lopOptions || [];
                     if (!rc) return "";
 
+                    const abbrMap = {
+                      "công nghệ": "CN",
+                      "âm nhạc": "AN",
+                      "mĩ thuật": "MT",
+                      "mỹ thuật": "MT",
+                      "đạo đức": "ĐĐ",
+                      "thể dục": "TD",
+                      "tin học": "TH",
+                      "tnxh": "TNXH",
+                      "hđtn": "HĐTN"
+                    };
+
+                    // Tìm lựa chọn theo lớp và đúng môn học
+                    const findByClassAndSubject = (base, subject) => {
+                      const matches = opts.filter(o =>
+                        o.startsWith(base + " ")
+                      );
+
+                      if (!subject) {
+                        return matches.length === 1 ? matches[0] : "";
+                      }
+
+                      const normalizedSubject = subject
+                        .normalize("NFC")
+                        .trim()
+                        .toLowerCase();
+
+                      const abbr = abbrMap[normalizedSubject];
+
+                      // Ưu tiên khớp chính xác mã viết tắt
+                      if (abbr) {
+                        const candidate = matches.find(o => {
+                          const match = o.match(/\(([^)]+)\)\s*$/);
+                          return match && match[1].trim().toUpperCase() === abbr;
+                        });
+
+                        if (candidate) return candidate;
+                      }
+
+                      // Nếu không có mã viết tắt thì tìm theo tên môn
+                      const candidate = matches.find(o =>
+                        o.toLowerCase().includes(`(${normalizedSubject})`)
+                      );
+
+                      return candidate || "";
+                    };
+
                     if (typeof rc === "object") {
                       const base = (rc.class || "").trim();
                       const subject = (rc.subject || "").trim();
-                      const labelByFn = formatClassSubject({ class: base, subject }, selectedMon);
-                      if (labelByFn && opts.includes(labelByFn)) return labelByFn;
+
+                      if (!base) return "";
+
+                      // Ưu tiên đúng môn được lưu trong dữ liệu
+                      const subjectOption = findByClassAndSubject(base, subject);
+
+                      if (subjectOption) return subjectOption;
+
+                      // Chỉ dùng lớp đơn nếu không có lựa chọn theo môn
                       if (opts.includes(base)) return base;
-                      const matches = opts.filter(o => o.startsWith(base + " "));
-                      if (matches.length === 1) return matches[0];
-                      if (subject) {
-                        const abbr = abbrMap[subject.toLowerCase()] || subject;
-                        const candidate = matches.find(m => m.includes(`(${abbr})`) || m.toLowerCase().includes(`(${subject.toLowerCase()})`));
-                        if (candidate) return candidate;
-                      }
-                      return matches[0] || base || "";
+
+                      return opts.find(o => o.startsWith(base + " ")) || base;
                     }
 
                     if (typeof rc === "string") {
                       const m = rc.match(/^(.+?)\s*(?:\((.+?)\))?$/);
                       const base = m ? m[1].trim() : rc.trim();
                       const suffix = m && m[2] ? m[2].trim() : "";
+
                       if (suffix && opts.includes(rc)) return rc;
                       if (opts.includes(base)) return base;
-                      const matches = opts.filter(o => o.startsWith(base + " "));
-                      if (matches.length === 1) return matches[0];
 
-                      const mons = (selectedMon || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-                      if (matches.length > 1 && mons.length > 0) {
-                        for (const mon of mons) {
-                          const abbr = abbrMap[mon] || null;
-                          if (abbr) {
-                            const cand = matches.find(m => m.includes(`(${abbr})`));
-                            if (cand) return cand;
-                          }
-                          const cand2 = matches.find(m => m.toLowerCase().includes(`(${mon})`));
-                          if (cand2) return cand2;
-                        }
-                      }
-                      return matches[0] || "";
+                      return findByClassAndSubject(base, suffix) ||
+                        opts.find(o => o.startsWith(base + " ")) ||
+                        "";
                     }
+
                     return "";
                   };
+
+                  /*if (day === "Thứ 6" && session === "CHIỀU" && idx === 2) {
+                    console.log("===== KIỂM TRA THỨ SÁU TIẾT 3 =====");
+                    console.log("rawCell:", rawCell);
+                    console.log("rawCell.class:", rawCell?.class);
+                    console.log("rawCell.subject:", rawCell?.subject);
+                    console.log("selectedMon:", selectedMon);
+                    console.log("lopOptions:", lopOptions);
+                    console.log("bestOption:", findBestOption(rawCell));
+                  }*/
 
                   const bestOption = findBestOption(rawCell);
 
                   const renderLabelFromOption = (opt, rc) => {
                     if (!opt) return "---";
-                    if (typeof rc === "object" && rc.class) {
-                      return formatClassSubject({ class: rc.class, subject: rc.subject || "" }, selectedMon) || opt.replace(/\s*\(TH\)$/, "");
-                    }
-                    const mm = opt.match(/^(.+?)\s*(?:\((.+?)\))?$/);
-                    const base = mm ? mm[1].trim() : opt;
-                    const suffix = mm && mm[2] ? mm[2].trim().toLowerCase() : "";
-                    if (suffix === "th") return base;
-                    return opt;
-                  };
 
+                    // Lấy lớp từ dữ liệu gốc
+                    const base = typeof rc === "object" && rc?.class
+                      ? String(rc.class).trim()
+                      : String(opt).replace(/\s*\([^)]+\)\s*$/, "").trim();
+
+                    if (!base) return "---";
+
+                    // Xác định giáo viên dạy nhiều môn
+                    const monList = String(selectedMon || "")
+                      .split(",")
+                      .map(mon => mon.trim())
+                      .filter(Boolean);
+
+                    // Giáo viên chỉ dạy một môn: không có hậu tố
+                    if (monList.length <= 1) return base;
+
+                    // Chỉ đọc môn học, tuyệt đối không ghi hoặc cập nhật dữ liệu
+                    const subject = typeof rc === "object" && rc?.subject
+                      ? rc.subject.normalize("NFC").trim().toLowerCase()
+                      : "";
+
+                    // Tin học không có hậu tố
+                    if (subject === "tin học") return base;
+
+                    const abbrMap = {
+                      "công nghệ": "CN",
+                      "âm nhạc": "AN",
+                      "mĩ thuật": "MT",
+                      "mỹ thuật": "MT",
+                      "đạo đức": "ĐĐ",
+                      "thể dục": "TD",
+                      "tnxh": "TNXH",
+                      "hđtn": "HĐTN"
+                    };
+
+                    const abbr = abbrMap[subject];
+
+                    return abbr ? `${base} (${abbr})` : base;
+                  };
+                  
                   return (
                     <TableCell key={day} align="center" sx={{ padding: "4px" }}>
                       <TextField
@@ -1230,54 +1446,83 @@ const renderScheduleTable = (session) => {
                           "& .MuiSelect-icon": { display: "none" },
                           "&:hover .MuiSelect-icon": { display: "block" }
                         }}
-                        onChange={async e => {
+                        SelectProps={{
+                          renderValue: (selected) =>
+                            renderLabelFromOption(selected, rawCell)
+                        }}
+                        onChange={async (e) => {
                           const newValue = e.target.value;
                           const m = newValue.match(/^(.+?)\s*(?:\((.+?)\))?$/);
                           const base = m ? m[1].trim() : newValue.trim();
                           const suffix = m && m[2] ? m[2].trim() : "";
-                          const subjectFromClass = suffix && suffix.toLowerCase() !== "th" ? suffix : "";
+                          const subjectFromClass =
+                            suffix && suffix.toLowerCase() !== "th" ? suffix : "";
 
-                          const conflictsGV = await checkInlineConflict(session, day, idx + 1, base);
+                          const conflictsGV = await checkInlineConflict(
+                            session,
+                            day,
+                            idx + 1,
+                            base
+                          );
 
                           if (conflictsGV.length > 0) {
-                            const messages = conflictsGV.map(c =>
-                              `⚠️ Trùng tiết với ${formatGVName(c.gvId)} (${c.lop} - tiết ${c.period})`
+                            const messages = conflictsGV.map(
+                              (c) =>
+                                `⚠️ Trùng tiết với ${formatGVName(c.gvId)} (${c.lop} - tiết ${c.period})`
                             );
+
                             setInlineConflicts(messages);
                             setTimeout(() => setInlineConflicts([]), 4000);
                             return;
                           }
 
                           const updatedSchedule = { ...schedule };
-                          if (!updatedSchedule[session]) updatedSchedule[session] = {};
-                          if (!Array.isArray(updatedSchedule[session][day])) {
-                            updatedSchedule[session][day] = Array(periodsBySession[session].length).fill(null);
+
+                          if (!updatedSchedule[session]) {
+                            updatedSchedule[session] = {};
                           }
 
-                          const isEmptySlot = !base?.trim() && !subjectFromClass?.trim();
+                          if (!Array.isArray(updatedSchedule[session][day])) {
+                            updatedSchedule[session][day] = Array(
+                              periodsBySession[session].length
+                            ).fill(null);
+                          }
+
+                          const isEmptySlot =
+                            !base?.trim() && !subjectFromClass?.trim();
 
                           updatedSchedule[session][day][idx] = isEmptySlot
                             ? null
-                            : { class: base.trim(), subject: subjectFromClass.trim(), period: idx + 1 };
+                            : {
+                                class: base.trim(),
+                                subject: subjectFromClass.trim(),
+                                period: idx + 1
+                              };
 
                           setSchedule(updatedSchedule);
-                          setContextRows(prev =>
-                            prev.map(gv =>
-                              gv.hoTen === selectedGV ? { ...gv, tkb: updatedSchedule } : gv
+
+                          setContextRows((prev) =>
+                            prev.map((gv) =>
+                              gv.hoTen === selectedGV
+                                ? { ...gv, tkb: updatedSchedule }
+                                : gv
                             )
                           );
                         }}
-                        renderValue={selected => renderLabelFromOption(selected, rawCell)}
                       >
                         <MenuItem value="">
                           <em>---</em>
                         </MenuItem>
-                        {optionItems.map(item => (
-                          <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>
+
+                        {optionItems.map((item) => (
+                          <MenuItem key={item.value} value={item.value}>
+                            {item.label}
+                          </MenuItem>
                         ))}
                       </TextField>
                     </TableCell>
                   );
+
                 })}
               </TableRow>
             ))}
@@ -1299,19 +1544,46 @@ return (
       mx: "auto",
       p: 3,
       borderRadius: 3,
-      position: "relative" // 👈 thêm dòng này
+      position: "relative",
     }}
   >
-    {/* Nút Lưu (icon) ở góc trên trái */}
-      {/*<Tooltip title="Lưu">
+    {/* Nút Lưu và Import ở góc trên trái */}
+    <Box
+      sx={{
+        position: "absolute",
+        top: 8,
+        left: 8,
+        display: "flex",
+        alignItems: "center",
+        gap: 0.5,
+      }}
+    >
+      <Tooltip title="Lưu thời khóa biểu">
         <IconButton
-          onClick={saveTKB_GVBM}
-          sx={{ position: "absolute", top: 8, left: 8, color: "black" }}
+          onClick={handleSaveTKB_GVBM}
+          sx={{ color: "black" }}
           size="small"
         >
           <SaveIcon />
         </IconButton>
-      </Tooltip>*/}
+      </Tooltip>
+
+      <Tooltip title="Import thời khóa biểu từ Excel">
+        <IconButton
+          component="label"
+          sx={{ color: "#1976d2" }}
+          size="small"
+        >
+          <UploadFileIcon />
+          <input
+            type="file"
+            hidden
+            accept=".xlsx,.xls"
+            onChange={handleImportExcel}
+          />
+        </IconButton>
+      </Tooltip>
+    </Box>
 
     <Typography
       variant="h5"
@@ -1337,7 +1609,11 @@ return (
               const hoTen = e.target.value;
               setSelectedGV(hoTen);
 
-              const newSchedule = getGVSchedule(hoTen, contextRows, tkbAllTeachers, currentDocId);
+              const newSchedule = getGVSchedule(
+                hoTen,
+                currentDocId,
+                tkbAllTeachers
+              );
               setSchedule(newSchedule);
 
               await fetchPhanCongLop(hoTen);

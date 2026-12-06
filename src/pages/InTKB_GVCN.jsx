@@ -13,7 +13,7 @@ import {
   TableBody,
   TableContainer,
   IconButton,
-  Tooltip
+  Tooltip,
 } from "@mui/material";
 import { useGVCN } from "../contexts/ContextGVCN";
 import { LocalizationProvider, DatePicker } from "@mui/x-date-pickers";
@@ -23,25 +23,85 @@ import "dayjs/locale/vi";
 import { doc, getDoc, updateDoc, collection, getDocs } from "firebase/firestore";
 import { db } from "../firebase";
 import PrintIcon from "@mui/icons-material/Print";
-import FileDownloadIcon from '@mui/icons-material/FileDownload';
-import { printTeachersTKB } from '../utils/printTKB_GVCN';
+import FileDownloadIcon from "@mui/icons-material/FileDownload";
+import { printTeachersTKB } from "../utils/printTKB_GVCN";
 import { exportAllTeachersToExcel } from "../utils/exportAllToExcel_GVCN.js";
-import { useSchedule } from "../contexts/ScheduleContext";   // ✅ thêm dòng này
-
+import { useSchedule } from "../contexts/ScheduleContext";
 
 const days = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6"];
 const periodsBySession = { SÁNG: [1, 2, 3, 4, 5], CHIỀU: [1, 2, 3, 4] };
-const khoiLopData = {
-  1: ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"],
-  2: ["2.1", "2.2", "2.3", "2.4", "2.5", "2.6"],
-  3: ["3.1", "3.2", "3.3", "3.4", "3.5", "3.6"],
-  4: ["4.1", "4.2", "4.3", "4.4", "4.5", "4.6"],
-  5: ["5.1", "5.2", "5.3", "5.4", "5.5", "5.6"],
-};
 
 export default function InTKB_GVCN({ setPrintHandler, setExportHandler }) {
+  const [khoiLopData, setKhoiLopData] = useState({
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+    5: [],
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchKhoiLop = async () => {
+      try {
+        const snapshot = await getDocs(collection(db, "GVCN_2025-2026"));
+        if (cancelled) return;
+
+        const grouped = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+        const seen = new Set();
+
+        snapshot.docs.forEach((docSnap) => {
+          const lopItem = String(docSnap.data()?.lop || docSnap.id || "").trim();
+          if (!lopItem || seen.has(lopItem)) return;
+          seen.add(lopItem);
+
+          const khoiItem = lopItem.split(".")[0];
+          if (grouped[khoiItem]) {
+            grouped[khoiItem].push(lopItem);
+          }
+        });
+
+        ["1", "2", "3", "4", "5"].forEach((khoiItem) => {
+          grouped[khoiItem].sort((a, b) =>
+            a.localeCompare(b, "vi", { numeric: true, sensitivity: "base" })
+          );
+        });
+
+        setKhoiLopData(grouped);
+      } catch (err) {
+        console.error("Lỗi khi tải danh sách lớp:", err);
+      }
+    };
+
+    fetchKhoiLop();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [khoi, setKhoi] = useState("1");
-  const [lop, setLop] = useState(khoiLopData["1"][0]);
+  const [lop, setLop] = useState("");
+
+  useEffect(() => {
+    const classesInKhoi = khoiLopData[khoi] || [];
+    if (classesInKhoi.length > 0) {
+      setLop((prev) => (prev && classesInKhoi.includes(prev) ? prev : classesInKhoi[0]));
+      return;
+    }
+
+    const firstAvailableKhoi = ["1", "2", "3", "4", "5"].find(
+      (k) => (khoiLopData[k] || []).length > 0
+    );
+    if (firstAvailableKhoi) {
+      setKhoi(firstAvailableKhoi);
+      setLop(khoiLopData[firstAvailableKhoi][0]);
+    } else {
+      setLop("");
+    }
+  }, [khoiLopData, khoi]);
+
   const [schedule, setSchedule] = useState({ SÁNG: {}, CHIỀU: {} });
   const { contextRows, setContextRows, allSchedules, setAllSchedules } = useGVCN(); // ✅ thêm allSchedules
   const { currentDocId, tkbAllTeachers } = useSchedule();

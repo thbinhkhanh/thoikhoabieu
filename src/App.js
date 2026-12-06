@@ -13,6 +13,8 @@ import FolderOpenIcon from "@mui/icons-material/FolderOpen";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import DescriptionIcon from "@mui/icons-material/Description";
 import NoteAddIcon from "@mui/icons-material/NoteAdd";
+import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 
 // Firestore
 import { doc, getDoc } from "firebase/firestore";
@@ -354,40 +356,36 @@ function AppContent() {
 
   // ===================== TIẾN TRÌNH LƯU =====================
   if (cmd.label === "Lưu") {
-    const currentPath = window.location.pathname;
+  const currentPath = window.location.pathname;
 
-    if (currentPath === "/thoikhoabieu/gvbm") {
-      await startSaveProgress();
-      gvbmSaveHandler?.();
-      return;
-    }
-
-    if (currentPath === "/thoikhoabieu/gvcn") {
-      await startSaveProgress();
-      gvcnSaveHandler?.();
-      return;
-    }
-
-    if (currentPath === "/thoikhoabieu/toan-truong") {
-      await startSaveProgress();
-      thuCongSaveHandler?.(); // gọi hàm lưu thủ công toàn trường
-      return;
-    }
-
-    if (currentPath === "/thoikhoabieu/tu-dong") {
-      if (openFileName === "TKB chưa lưu") {
-        setNewDocName("");
-        setSaveDialogOpen(true);
-      } else {
-        await startSaveProgress();
-        await tuDongSaveHandler?.();
-      }
-      return;
-    }
-
-    console.warn("⚠️ Không xác định được vị trí để lưu");
+  if (currentPath === "/thoikhoabieu/gvbm") {
+    await gvbmSaveHandler?.();
     return;
   }
+
+  if (currentPath === "/thoikhoabieu/gvcn") {
+    await gvcnSaveHandler?.();
+    return;
+  }
+
+  if (currentPath === "/thoikhoabieu/toan-truong") {
+    await thuCongSaveHandler?.();
+    return;
+  }
+
+  if (currentPath === "/thoikhoabieu/tu-dong") {
+    if (openFileName === "TKB chưa lưu") {
+      setNewDocName("");
+      setSaveDialogOpen(true);
+    } else {
+      await tuDongSaveHandler?.();
+    }
+    return;
+  }
+
+  console.warn("⚠️ Không xác định được vị trí để lưu");
+  return;
+}
 
 
   // ===================== IN =====================
@@ -516,34 +514,53 @@ function AppContent() {
           <Box
             sx={{
               display: "flex",
-              gap: 2,
-              ml: 5,
+              alignItems: "center",
+              gap: 0.75,
+              ml: { xs: 1, sm: 3 },
               overflowX: "auto",
               whiteSpace: "nowrap",
-              "&::-webkit-scrollbar": { height: 6 },
+              scrollbarWidth: "none",
+              "&::-webkit-scrollbar": { display: "none" },
             }}
           >
-            {ribbonTabs.map((tab) => (
-              <Button
-                key={tab.label}
-                startIcon={React.cloneElement(tab.icon, {
-                  sx: { color: "#fff", fontSize: "1.2rem" },
-                })}
-                sx={{
-                  flexShrink: 0,
-                  color: "white",
-                  textTransform: "none",
-                  fontSize: "0.875rem",
-                  borderBottom:
-                    activeTab === tab.label
-                      ? "3px solid #fff"
-                      : "3px solid transparent",
-                }}
-                onClick={() => handleTabClick(tab)}
-              >
-                {tab.label}
-              </Button>
-            ))}
+            {ribbonTabs.map((tab) => {
+              const selected = activeTab === tab.label;
+
+              return (
+                <Button
+                  key={tab.label}
+                  startIcon={React.cloneElement(tab.icon, {
+                    sx: { fontSize: 19 },
+                  })}
+                  sx={{
+                    flexShrink: 0,
+                    minHeight: 36,
+                    px: { xs: 1.25, sm: 1.75 },
+                    borderRadius: 2,
+                    color: "#fff",
+                    textTransform: "none",
+                    fontSize: { xs: "0.78rem", sm: "0.86rem" },
+                    fontWeight: selected ? 800 : 600,
+                    bgcolor: selected
+                      ? "rgba(255,255,255,0.2)"
+                      : "transparent",
+                    border: selected
+                      ? "1px solid rgba(255,255,255,0.35)"
+                      : "1px solid transparent",
+                    transition: "all 0.2s ease",
+                    "&:hover": {
+                      bgcolor: "rgba(255,255,255,0.16)",
+                    },
+                    "& .MuiButton-startIcon": {
+                      mr: 0.75,
+                    },
+                  }}
+                  onClick={() => handleTabClick(tab)}
+                >
+                  {tab.label}
+                </Button>
+              );
+            })}
           </Box>
           <Box
             sx={{
@@ -567,14 +584,23 @@ function AppContent() {
 
           <Button
             sx={{
-              color: "white",
-              fontSize: "1.5rem",
-              minWidth: 50,
-              height: "30px",
+              color: "#fff",
+              minWidth: 36,
+              width: 36,
+              height: 36,
+              borderRadius: 2,
+              p: 0,
+              "&:hover": {
+                bgcolor: "rgba(255,255,255,0.15)",
+              },
             }}
             onClick={() => setRibbonVisible(!ribbonVisible)}
           >
-            {ribbonVisible ? "▴" : "▾"}
+            {ribbonVisible ? (
+              <ExpandLessIcon sx={{ fontSize: 27 }} />
+            ) : (
+              <ExpandMoreIcon sx={{ fontSize: 27 }} />
+            )}
           </Button>
         </Toolbar>
       </AppBar>
@@ -583,99 +609,127 @@ function AppContent() {
       {ribbonVisible && (
         <Box
           sx={{
-            mt: "50px", // 👈 đẩy ribbon xuống dưới AppBar cao 50px
+            mt: "50px",
             bgcolor: "#fff",
-            p: 1,
+            px: { xs: 1, sm: 2 },
+            py: 1,
             display: "flex",
             alignItems: "center",
-            borderBottom: "1px solid #ccc",
+            gap: 2,
+            borderBottom: "1px solid #e2eaf3",
+            boxShadow: "0 3px 12px rgba(30,64,110,0.06)",
             position: "fixed",
             top: 0,
             left: 0,
             right: 0,
-            zIndex: (theme) => theme.zIndex.appBar - 1, // dưới AppBar
+            zIndex: (theme) => theme.zIndex.appBar - 1,
           }}
         >
           <Box
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: 1,
+              gap: 0.75,
               overflowX: "auto",
               whiteSpace: "nowrap",
-              "&::-webkit-scrollbar": { height: 6 },
+              scrollbarWidth: "thin",
+              scrollbarColor: "#c5d5e8 transparent",
+              "&::-webkit-scrollbar": { height: 4 },
+              "&::-webkit-scrollbar-thumb": {
+                bgcolor: "#c5d5e8",
+                borderRadius: 5,
+              },
             }}
           >
-            {ribbonTabs.find((t) => t.label === activeTab)?.commands.map((cmd) => (
-              <React.Fragment key={cmd.label}>
-                {(cmd.label === "GV chủ nhiệm" || cmd.label === "Xếp tự động") && (
-                  <Divider
-                    orientation="vertical"
-                    flexItem
-                    sx={{
-                      mx: 1,
-                      borderColor: "#757575",
-                      borderRightWidth: 2,
-                      opacity: 0.5,
-                    }}
-                  />
-                )}
+            {ribbonTabs
+              .find((t) => t.label === activeTab)
+              ?.commands.map((cmd) => {
+                const selected = activeCommand === cmd.label;
+                const isCommand = [
+                  "Lưu",
+                  "Lưu...",
+                  "Mở file",
+                  "Tải về",
+                  "In",
+                ].includes(cmd.label);
 
-                <Button
-                  component={cmd.path ? Link : "button"}
-                  to={cmd.path || undefined}
-                  onClick={() => handleCommandClick(cmd)}
-                  sx={{
-                    flexShrink: 0,
-                    display: "flex",
-                    flexDirection: { xs: "row", sm: "column" },
-                    alignItems: "center",
-                    justifyContent: "center",
-                    minWidth: { xs: "auto", sm: 60 },
-                    px: { xs: 1, sm: 0 },
-                    gap: { xs: 0.5, sm: 0 },
-                    borderRadius: 1,
-                    textTransform: "none",
-                    bgcolor:
-                      activeCommand === cmd.label ? "#e0f7fa" : "transparent",
-                    "&:hover": { bgcolor: "#b2ebf2" },
-                    color: ["Lưu", "Lưu...", "Mở file", "Tải về", "In"].includes(
-                      cmd.label
-                    )
-                      ? "primary.main"
-                      : commandColors[cmd.label] || "#000",
-                  }}
-                >
-                  {cmd.icon &&
-                    React.cloneElement(cmd.icon, {
-                      sx: {
-                        fontSize: "1.5rem",
-                        mr: { xs: 0.5, sm: 0 },
-                        color: ["Lưu", "Lưu...", "Mở file", "Tải về", "In"].includes(
-                          cmd.label
-                        )
-                          ? "inherit"
-                          : commandColors[cmd.label] || "#000",
-                      },
-                    })}
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontSize: { xs: "0.75rem", sm: "0.8rem" },
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {cmd.label}
-                  </Typography>
-                </Button>
-              </React.Fragment>
-            ))}
+                return (
+                  <React.Fragment key={cmd.label}>
+                    {(cmd.label === "GV chủ nhiệm" ||
+                      cmd.label === "Xếp tự động") && (
+                      <Divider
+                        orientation="vertical"
+                        flexItem
+                        sx={{
+                          mx: 0.75,
+                          borderColor: "#d5dfeb",
+                          borderRightWidth: 1.5,
+                        }}
+                      />
+                    )}
+
+                    <Button
+                      component={cmd.path ? Link : "button"}
+                      to={cmd.path || undefined}
+                      onClick={() => handleCommandClick(cmd)}
+                      sx={{
+                        flexShrink: 0,
+                        minWidth: { xs: 68, sm: 76 },
+                        minHeight: 62,
+                        px: 1,
+                        py: 0.75,
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 0.5,
+                        borderRadius: 2,
+                        textTransform: "none",
+                        color: selected
+                          ? "#1769aa"
+                          : isCommand
+                          ? "#1976d2"
+                          : commandColors[cmd.label] || "#40546b",
+                        bgcolor: selected ? "#e8f2ff" : "transparent",
+                        border: selected
+                          ? "1px solid #c8def8"
+                          : "1px solid transparent",
+                        transition: "all 0.18s ease",
+                        "&:hover": {
+                          bgcolor: "#f0f6fd",
+                          borderColor: "#d5e5f7",
+                        },
+                      }}
+                    >
+                      {cmd.icon &&
+                        React.cloneElement(cmd.icon, {
+                          sx: {
+                            fontSize: 25,
+                            color: "inherit",
+                          },
+                        })}
+
+                      <Typography
+                        sx={{
+                          fontSize: { xs: "0.7rem", sm: "0.75rem" },
+                          fontWeight: selected ? 800 : 600,
+                          lineHeight: 1.3,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {cmd.label}
+                      </Typography>
+                    </Button>
+                  </React.Fragment>
+                );
+              })}
           </Box>
 
           {isSaving && (
             <Box
               sx={{
                 flexGrow: 1,
+                minWidth: 110,
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
@@ -683,20 +737,28 @@ function AppContent() {
                 py: 0.5,
               }}
             >
-              <Box sx={{ width: 180, height: 3 }}>
+              <Box sx={{ width: "100%", maxWidth: 180, height: 4 }}>
                 <LinearProgress
                   variant="determinate"
                   value={saveProgress}
-                  sx={{ height: "3px", borderRadius: 1 }}
+                  sx={{
+                    height: 4,
+                    borderRadius: 5,
+                    bgcolor: "#dceafa",
+                    "& .MuiLinearProgress-bar": {
+                      bgcolor: "#1976d2",
+                      borderRadius: 5,
+                    },
+                  }}
                 />
               </Box>
+
               <Typography
-                variant="caption"
                 sx={{
                   mt: 0.5,
                   fontSize: "0.7rem",
-                  color: "#000",
-                  textAlign: "center",
+                  color: "#1769aa",
+                  fontWeight: 700,
                 }}
               >
                 Đang lưu... ({saveProgress}%)
@@ -775,7 +837,9 @@ function AppContent() {
               <XepTKB_GVBM
                 key={refreshKey}
                 setSaveHandler={setGvbmSaveHandler}
-                setSaveAsHandler={setGvbmSaveAsHandler} // 👈 thêm dòng này
+                setSaveAsHandler={setGvbmSaveAsHandler}
+                setSaving={setIsSaving}
+                setProgress={setSaveProgress}
               />
             }
           />
@@ -827,15 +891,14 @@ function AppContent() {
           open={saveDialogOpen}
           onClose={() => setSaveDialogOpen(false)}
           saveMode={saveMode}
+          saving={isSaving}
+          progress={saveProgress}
           handlers={{
             saveAsGVCN: gvcnSaveHandler,
-
-            saveGVBM: gvbmSaveHandler,         // ✅ hàm Lưu
-            saveAsGVBM: gvbmSaveAsHandler,     // ✅ hàm Lưu với tên mới
-
-            saveAsToanTruong: thuCongSaveAsHandler, 
-
-            saveAsTuDong: tuDongSaveAsHandler,      
+            saveGVBM: gvbmSaveHandler,
+            saveAsGVBM: gvbmSaveAsHandler,
+            saveAsToanTruong: thuCongSaveAsHandler,
+            saveAsTuDong: tuDongSaveAsHandler,
             saveAsTuDongChinhThuc: tuDongSaveAsHandler,
           }}
         />

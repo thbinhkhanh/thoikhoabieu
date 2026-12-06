@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Box,
   Button,
@@ -17,69 +17,67 @@ import {
   Tooltip,
   IconButton,
   LinearProgress,
-  Autocomplete, 
+  Autocomplete,
 } from "@mui/material";
 import ExcelJS from "exceljs";
 import { saveAs } from "file-saver";
-import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import { db } from "../firebase";
-import { doc, setDoc, deleteDoc, writeBatch } from "firebase/firestore";
-import { collection, getDocs } from "firebase/firestore";
-import { useEffect } from "react";
-import { useGVCN } from "../contexts/ContextGVCN"; // đường dẫn tùy theo vị trí file
-import EditIcon from '@mui/icons-material/Edit';
-import DeleteIcon from '@mui/icons-material/Delete';
-import UploadFileIcon from '@mui/icons-material/UploadFile';
+import { doc, setDoc, deleteDoc, writeBatch, collection, getDocs } from "firebase/firestore";
+import { useGVCN } from "../contexts/ContextGVCN";
+import DeleteIcon from "@mui/icons-material/Delete";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 
-
-//export default function DanhSachGVCN() {
 export default function DanhSachGVCN({ setUploadHandler }) {
-  const [rows, setRows] = useState([]);
+  const { contextRows, setContextRows } = useGVCN();
+
+  const [rows, setRows] = useState(() => (Array.isArray(contextRows) ? contextRows : []));
   const [newRow, setNewRow] = useState({ hoTen: "", lop: "" });
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [showAlert, setShowAlert] = useState(false);
   const [success, setSuccess] = useState(false);
   const [message, setMessage] = useState("");
-  const { contextRows, setContextRows } = useGVCN();
-  const [selectedRow, setSelectedRow] = useState(null);
   const danhSachLop = [...new Set(rows.map((row) => row.lop).filter(Boolean))];
-  const [isEditing, setIsEditing] = useState(false);
-  const [editingIndex, setEditingIndex] = useState(null);
+
+  // Trạng thái ô đang sửa trực tiếp: { rowKey, field: "hoTen" | "lop", value, originalValue }
+  const [editingCell, setEditingCell] = useState(null);
 
   const syncRows = (finalData) => {
     setRows(finalData);
     setContextRows(finalData);
   };
 
-  const fetchData = async () => {
-    setLoading(true);
+  useEffect(() => {
+    if (Array.isArray(contextRows) && contextRows.length > 0 && rows.length === 0) {
+      setRows(contextRows);
+    }
+  }, [contextRows, rows.length]);
+
+  const sortAndReindex = (list) => {
+    const sorted = [...list].sort((a, b) =>
+      String(a.lop || "").localeCompare(String(b.lop || ""), "vi", { sensitivity: "base" })
+    );
+    return sorted.map((item, index) => ({
+      ...item,
+      stt: index + 1,
+    }));
+  };
+
+  const fetchData = async (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
     setShowAlert(false);
 
     try {
       const querySnapshot = await getDocs(collection(db, "GVCN_2025-2026"));
 
-      let data = querySnapshot.docs
+      const rawData = querySnapshot.docs
         .map((docSnap) => {
           const { hoTen, lop } = docSnap.data() || {};
           return { hoTen, lop };
         })
         .filter((item) => item.hoTen && item.lop);
 
-      // ✅ Sắp xếp theo lớp
-      data.sort((a, b) =>
-        a.lop.localeCompare(b.lop, "vi", { sensitivity: "base" })
-      );
-
-      // ✅ Đánh lại STT
-      data = data.map((item, index) => ({
-        ...item,
-        stt: index + 1,
-      }));
-
-      // ✅ Đồng bộ state + context
-      //setRows(data);
-      //setContextRows(data);
+      const data = sortAndReindex(rawData);
       syncRows(data);
 
       setSuccess(true);
@@ -89,15 +87,15 @@ export default function DanhSachGVCN({ setUploadHandler }) {
       setSuccess(false);
       setMessage("Không thể tải dữ liệu từ Firestore.");
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
       setShowAlert(true);
       setTimeout(() => setShowAlert(false), 4000);
     }
   };
 
-
   useEffect(() => {
-    fetchData();
+    const hasCached = Array.isArray(contextRows) && contextRows.length > 0;
+    fetchData(!hasCached);
   }, []);
 
   // Upload từ Excel
@@ -134,18 +132,9 @@ export default function DanhSachGVCN({ setUploadHandler }) {
         }
       }
 
-      // ✅ Sắp xếp theo lớp (cột "lop")
-      data.sort((a, b) => a.lop.localeCompare(b.lop, "vi", { sensitivity: "base" }));
-
-      // ✅ Đánh lại STT sau khi sắp xếp
-      data = data.map((item, index) => ({
-        ...item,
-        stt: index + 1,
-      }));
+      data = sortAndReindex(data);
 
       await batch.commit();
-      //setRows(data);           // cập nhật local state
-      //setContextRows(data);    // lưu vào context để tái sử dụng
       syncRows(data);
 
       setSuccess(true);
@@ -168,18 +157,17 @@ export default function DanhSachGVCN({ setUploadHandler }) {
     }
   }, [setUploadHandler]);
 
-
   // Thêm hàng thủ công
   const handleAddRow = async () => {
-    const { hoTen, lop } = newRow;
+    const hoTen = newRow.hoTen.trim();
+    const lop = newRow.lop.trim();
 
     if (!hoTen || !lop) return;
 
-    // Kiểm tra xem đã có giáo viên này dạy lớp này chưa
     const isDuplicate = rows.some(
       (row) =>
-        row.hoTen.trim().toLowerCase() === hoTen.trim().toLowerCase() &&
-        row.lop.trim().toLowerCase() === lop.trim().toLowerCase()
+        row.hoTen.trim().toLowerCase() === hoTen.toLowerCase() &&
+        row.lop.trim().toLowerCase() === lop.toLowerCase()
     );
 
     if (isDuplicate) {
@@ -187,22 +175,7 @@ export default function DanhSachGVCN({ setUploadHandler }) {
       return;
     }
 
-    // ✅ Thêm mới
-    let updatedRows = [...rows, { hoTen, lop }];
-
-    // ✅ Sắp xếp lại theo cột "lop"
-    updatedRows.sort((a, b) =>
-      a.lop.localeCompare(b.lop, "vi", { sensitivity: "base" })
-    );
-
-    // ✅ Đánh lại STT
-    updatedRows = updatedRows.map((item, index) => ({
-      ...item,
-      stt: index + 1,
-    }));
-
-    //setRows(updatedRows);        // cập nhật local state
-    //setContextRows(updatedRows); // lưu vào context để tái sử dụng
+    const updatedRows = sortAndReindex([...rows, { hoTen, lop }]);
     syncRows(updatedRows);
 
     try {
@@ -215,7 +188,6 @@ export default function DanhSachGVCN({ setUploadHandler }) {
     setNewRow({ hoTen: "", lop: "" });
   };
 
-
   // Xuất Excel
   const handleExport = async () => {
     const workbook = new ExcelJS.Workbook();
@@ -227,22 +199,55 @@ export default function DanhSachGVCN({ setUploadHandler }) {
     const buffer = await workbook.xlsx.writeBuffer();
     saveAs(new Blob([buffer]), "DanhSachGVBoMon.xlsx");
   };
-  
-  const handleEditRow = (index) => {
-    const row = rows[index];
-    setNewRow({ hoTen: row.hoTen, lop: row.lop });
-    setIsEditing(true);
-    setEditingIndex(index);
+
+  // Bắt đầu sửa trực tiếp một ô trên hàng
+  const startCellEdit = (rowIndex, field) => {
+    const target = rows[rowIndex];
+    if (!target) return;
+
+    const rowKey = target.lop || `${rowIndex}`;
+    const currentVal = target[field] || "";
+
+    setEditingCell({
+      rowIndex,
+      rowKey,
+      field,
+      value: currentVal,
+      originalValue: currentVal,
+    });
   };
 
-  const handleUpdateRow = async () => {
-    if (!newRow.hoTen || !newRow.lop) return;
+  // Hủy sửa ô hiện tại
+  const cancelCellEdit = () => {
+    setEditingCell(null);
+  };
+
+  // Lưu thay đổi trực tiếp của ô
+  const commitCellEdit = async () => {
+    if (!editingCell) return;
+
+    const { rowIndex, field, value, originalValue } = editingCell;
+    const trimmedValue = String(value ?? "").trim();
+    const trimmedOriginal = String(originalValue ?? "").trim();
+
+    setEditingCell(null);
+
+    const currentRow = rows[rowIndex];
+    if (!currentRow) return;
+
+    if (!trimmedValue || trimmedValue === trimmedOriginal) {
+      return;
+    }
+
+    const nextHoTen = field === "hoTen" ? trimmedValue : currentRow.hoTen.trim();
+    const nextLop = field === "lop" ? trimmedValue : currentRow.lop.trim();
+    const oldLop = currentRow.lop.trim();
 
     const isDuplicate = rows.some(
       (row, idx) =>
-        idx !== editingIndex &&
-        row.hoTen.trim().toLowerCase() === newRow.hoTen.trim().toLowerCase() &&
-        row.lop.trim().toLowerCase() === newRow.lop.trim().toLowerCase()
+        idx !== rowIndex &&
+        row.hoTen.trim().toLowerCase() === nextHoTen.toLowerCase() &&
+        row.lop.trim().toLowerCase() === nextLop.toLowerCase()
     );
 
     if (isDuplicate) {
@@ -250,47 +255,27 @@ export default function DanhSachGVCN({ setUploadHandler }) {
       return;
     }
 
-    const updatedRows = [...rows];
-    const oldLop = rows[editingIndex].lop;
-
-    // ✅ Cập nhật thông tin dòng đang chỉnh sửa
-    updatedRows[editingIndex] = {
-      hoTen: newRow.hoTen,
-      lop: newRow.lop,
+    const nextList = [...rows];
+    nextList[rowIndex] = {
+      ...currentRow,
+      hoTen: nextHoTen,
+      lop: nextLop,
     };
 
-    // ✅ Sắp xếp lại theo "lop"
-    updatedRows.sort((a, b) =>
-      a.lop.localeCompare(b.lop, "vi", { sensitivity: "base" })
-    );
-
-    // ✅ Đánh lại STT
-    const finalRows = updatedRows.map((item, index) => ({
-      ...item,
-      stt: index + 1,
-    }));
-
-    //setRows(finalRows);
-    //setContextRows(finalRows); // ✅ cập nhật lại context sau khi sửa
+    const finalRows = sortAndReindex(nextList);
     syncRows(finalRows);
 
-
     try {
-      const newDocRef = doc(db, "GVCN_2025-2026", newRow.lop);
-      await setDoc(newDocRef, { hoTen: newRow.hoTen, lop: newRow.lop });
+      const newDocRef = doc(db, "GVCN_2025-2026", nextLop);
+      await setDoc(newDocRef, { hoTen: nextHoTen, lop: nextLop });
 
-      if (oldLop !== newRow.lop) {
+      if (oldLop && oldLop !== nextLop) {
         const oldDocRef = doc(db, "GVCN_2025-2026", oldLop);
-        await deleteDoc(oldDocRef); // ✅ xóa lớp cũ nếu đã đổi lớp
+        await deleteDoc(oldDocRef);
       }
     } catch (err) {
       console.error("Lỗi khi cập nhật Firestore:", err);
     }
-
-    setNewRow({ hoTen: "", lop: "" });
-    setIsEditing(false);
-    setEditingIndex(null);
-    setSelectedRow(null); // ✅ hủy chọn dòng sau khi sửa
   };
 
   const handleDeleteRow = async (idx) => {
@@ -302,42 +287,92 @@ export default function DanhSachGVCN({ setUploadHandler }) {
     if (!confirmDelete) return;
 
     try {
-      // ✅ Xóa trong Firestore
       const docRef = doc(db, "GVCN_2025-2026", row.lop);
       await deleteDoc(docRef);
     } catch (err) {
       console.error("❌ Lỗi khi xóa Firestore:", err);
     }
 
-    // ✅ Cập nhật lại local state
-    const updatedRows = rows.filter((_, i) => i !== idx);
+    const updatedRows = sortAndReindex(rows.filter((_, i) => i !== idx));
+    syncRows(updatedRows);
+  };
 
-    // ✅ Sắp xếp lại theo "lop"
-    updatedRows.sort((a, b) =>
-      a.lop.localeCompare(b.lop, "vi", { sensitivity: "base" })
+  const renderEditableCell = (row, idx, field, align = "left") => {
+    const isEditingThisCell =
+      editingCell && editingCell.rowIndex === idx && editingCell.field === field;
+
+    return (
+      <TableCell
+        align={align}
+        onClick={() => {
+          if (!isEditingThisCell) startCellEdit(idx, field);
+        }}
+        sx={{
+          cursor: "pointer",
+          maxWidth: field === "hoTen" ? "240px" : "120px",
+          px: 1,
+          py: 0.5,
+        }}
+      >
+        {isEditingThisCell ? (
+          <TextField
+            size="small"
+            fullWidth
+            autoFocus
+            value={editingCell.value}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) =>
+              setEditingCell((prev) =>
+                prev ? { ...prev, value: e.target.value } : null
+              )
+            }
+            onBlur={commitCellEdit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitCellEdit();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                cancelCellEdit();
+              }
+            }}
+            inputProps={{
+              style: {
+                textAlign: align,
+                padding: "4px 6px",
+                fontSize: "0.875rem",
+              },
+            }}
+          />
+        ) : (
+          <Box
+            component="span"
+            sx={{
+              display: "block",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              px: 0.5,
+              py: 0.5,
+              borderRadius: 1,
+              "&:hover": {
+                bgcolor: "action.hover",
+              },
+            }}
+          >
+            {row[field]}
+          </Box>
+        )}
+      </TableCell>
     );
-
-    // ✅ Đánh lại STT
-    const finalRows = updatedRows.map((item, index) => ({
-      ...item,
-      stt: index + 1,
-    }));
-
-    //setRows(finalRows);
-    //setContextRows(finalRows); // nếu dùng context
-    syncRows(finalRows);
-
-    setSelectedRow(null);      // bỏ chọn dòng
   };
 
   return (
     <Box sx={{ px: { xs: 1, sm: 2 }, py: 4, bgcolor: "#e3f2fd", minHeight: "100vh" }}>
-      <Card elevation={6} sx={{ maxWidth: 600, mx: "auto", borderRadius: 3, position: "relative" }}>
+      <Card elevation={6} sx={{ maxWidth: 700, mx: "auto", borderRadius: 3, position: "relative" }}>
         <CardContent sx={{ p: { xs: 2, md: 3 } }}>
-          
-          {/* Header với nút upload ở góc trên trái */}
           <Box sx={{ position: "relative", mt: 1, mb: 4 }}>
-            {/*<Tooltip title="Nhập danh sách từ Excel">
+            <Tooltip title="Nhập danh sách từ Excel">
               <IconButton
                 color="primary"
                 component="label"
@@ -350,13 +385,12 @@ export default function DanhSachGVCN({ setUploadHandler }) {
                   hidden
                   onChange={async (e) => {
                     await handleFileUpload(e);
-                    e.target.value = null; // reset để chọn lại cùng file
+                    e.target.value = null;
                   }}
                 />
               </IconButton>
-            </Tooltip>*/}
+            </Tooltip>
 
-            {/* Tiêu đề căn giữa */}
             <Typography
               variant="h5"
               align="center"
@@ -369,28 +403,37 @@ export default function DanhSachGVCN({ setUploadHandler }) {
             </Typography>
           </Box>
 
-          {/* Thanh tiến trình */}
           {loading && (
             <Box sx={{ width: "50%", maxWidth: 200, mx: "auto", mb: 1 }}>
-              <LinearProgress 
-                variant="determinate" 
-                value={progress} 
-                sx={{ height: 4, borderRadius: 3 }} // giảm chiều cao thanh
+              <LinearProgress
+                variant="determinate"
+                value={progress}
+                sx={{ height: 4, borderRadius: 3 }}
               />
-              <Typography 
-                variant="caption" 
-                color="text.secondary" 
-                align="center" 
-                sx={{ mt: 0.5 }} // giảm margin trên
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                align="center"
+                sx={{ mt: 0.5 }}
               >
                 Đang cập nhật dữ liệu... ({progress}%)
               </Typography>
             </Box>
           )}
 
-          {/* Bảng dữ liệu */}
           <TableContainer component={Paper} sx={{ mt: 2 }}>
-            <Table size="small" stickyHeader>
+            <Table
+              size="small"
+              stickyHeader
+              sx={{
+                "& .MuiTableCell-root": {
+                  fontSize: "0.95rem", // cỡ chữ nội dung các hàng (ví dụ 15px; có thể tăng lên "1rem" hoặc "1.05rem")
+                },
+                "& .MuiTableHead-root .MuiTableCell-root": {
+                  fontSize: "0.875rem", // cỡ chữ tiêu đề cột (tùy chỉnh nếu muốn)
+                },
+              }}
+            >
               <TableHead>
                 <TableRow>
                   <TableCell align="center" sx={{ backgroundColor: "#1976d2", color: "#fff", fontWeight: "bold", textTransform: "uppercase", width: "60px" }}>
@@ -409,21 +452,18 @@ export default function DanhSachGVCN({ setUploadHandler }) {
                       color: "#fff",
                       fontWeight: "bold",
                       textTransform: "uppercase",
-                      width: "100px",
-                      whiteSpace: "nowrap",       // Không xuống dòng
-                      overflow: "hidden",         // Ẩn phần tràn
-                      textOverflow: "ellipsis",   // Hiện ... nếu chữ dài hơn
+                      width: "70px",
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    Điều chỉnh
+                    Xóa
                   </TableCell>
-
                 </TableRow>
               </TableHead>
               <TableBody>
                 {rows.map((row, idx) => (
                   <TableRow
-                    key={idx}
+                    key={row.lop || idx}
                     sx={{
                       "&:hover .action-icon": { opacity: 1 },
                       "&:hover": { backgroundColor: "#f5f5f5" },
@@ -431,39 +471,12 @@ export default function DanhSachGVCN({ setUploadHandler }) {
                   >
                     <TableCell align="center">{row.stt || idx + 1}</TableCell>
 
-                    {/* 👉 Họ và tên hiển thị trên 1 dòng, phần thừa "..." */}
-                    <TableCell
-                      sx={{
-                        maxWidth: "180px",
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {row.hoTen}
-                    </TableCell>
+                    {renderEditableCell(row, idx, "hoTen", "left")}
 
-                    <TableCell align="center">{row.lop}</TableCell>
+                    {renderEditableCell(row, idx, "lop", "center")}
 
                     <TableCell align="center">
                       <Stack direction="row" spacing={1} justifyContent="center">
-                        <Tooltip title="Chỉnh sửa">
-                          <IconButton
-                            size="small"
-                            onClick={() => handleEditRow(idx)}
-                            className="action-icon"
-                            sx={{
-                              opacity: 0,
-                              color: "#1976d2",
-                              "&:active": {
-                                bgcolor: "rgba(25, 118, 210, 0.2)",
-                                transform: "scale(1.1)",
-                              },
-                            }}
-                          >
-                            <EditIcon />
-                          </IconButton>
-                        </Tooltip>
                         <Tooltip title="Xóa">
                           <IconButton
                             size="small"
@@ -486,22 +499,19 @@ export default function DanhSachGVCN({ setUploadHandler }) {
                   </TableRow>
                 ))}
               </TableBody>
-
             </Table>
           </TableContainer>
 
-          {/* Form thêm/sửa */}
           <Box
             sx={{
               display: "flex",
-              flexWrap: "wrap", // cho phép xuống dòng trên mobile
+              flexWrap: "wrap",
               gap: 1.5,
               mt: 3,
-              justifyContent: { xs: "center", sm: "flex-start" }, // mobile căn giữa, desktop giữ nguyên
+              justifyContent: { xs: "center", sm: "flex-start" },
               alignItems: "center",
             }}
           >
-            {/* Ô Họ và Tên */}
             <TextField
               label="Họ và Tên"
               value={newRow.hoTen}
@@ -510,7 +520,6 @@ export default function DanhSachGVCN({ setUploadHandler }) {
               sx={{ flex: { xs: "1 1 100%", sm: 1 }, minWidth: { xs: "100%", sm: "auto" } }}
             />
 
-            {/* Ô Lớp */}
             <Autocomplete
               freeSolo
               options={danhSachLop}
@@ -526,44 +535,10 @@ export default function DanhSachGVCN({ setUploadHandler }) {
               renderInput={(params) => <TextField {...params} label="Lớp" />}
             />
 
-            {/* Các nút */}
-            <Box
-              sx={{
-                display: "flex",
-                gap: 1,
-                flexWrap: "wrap",
-                justifyContent: { xs: "center", sm: "flex-start" },
-                width: { xs: "100%", sm: "auto" }, // mobile full width
-                mt: { xs: 1, sm: 0 },
-              }}
-            >
-              {isEditing ? (
-                <>
-                  <Button variant="outlined" color="warning" onClick={handleUpdateRow}>
-                    Sửa
-                  </Button>
-                  <Button
-                    variant="text"
-                    color="inherit"
-                    onClick={() => {
-                      setIsEditing(false);
-                      setEditingIndex(null);
-                      setNewRow({ hoTen: "", lop: "" });
-                      setSelectedRow(null);
-                    }}
-                  >
-                    Hủy
-                  </Button>
-                </>
-              ) : (
-                <Button variant="contained" onClick={handleAddRow}>
-                  Thêm
-                </Button>
-              )}
-            </Box>
+            <Button variant="contained" onClick={handleAddRow}>
+              Thêm
+            </Button>
           </Box>
-
-
         </CardContent>
       </Card>
     </Box>
