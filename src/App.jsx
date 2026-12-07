@@ -782,13 +782,14 @@ function AppContent({ user, onLogout }) {
             {/* Tên đăng nhập */}
             <Typography
               sx={{
+                display: { xs: "none", sm: "block" },
                 color: "#fff",
                 fontSize: { xs: "0.85rem", sm: "1rem" },
                 fontWeight: 700,
                 whiteSpace: "nowrap",
               }}
             >
-              {user?.role === "admin" ? "Admin" : "THBK"}
+              {user?.role === "admin" ? "Admin" : "TH Bình Khánh"}
             </Typography>
 
             {/* Icon phân biệt Admin / User */}
