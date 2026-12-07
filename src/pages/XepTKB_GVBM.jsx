@@ -17,7 +17,8 @@ import {
   LinearProgress,
   Card,
   IconButton, 
-  Tooltip
+  Tooltip,
+  ListSubheader,
 } from "@mui/material";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "../firebase";
@@ -1622,22 +1623,193 @@ return (
 
             sx={{ width: 270 }}
           >
-            {rows
-              .slice() // tạo bản sao tránh mutate mảng gốc
-              .sort((a, b) => {
-                const getLastName = (fullName) => fullName.trim().split(" ").slice(-1)[0].toLowerCase();
-                return getLastName(a.hoTen).localeCompare(getLastName(b.hoTen));
-              })
-              .map(row => (
-                <MenuItem key={row.hoTen} value={row.hoTen}>
-                  {row.hoTen}
-                </MenuItem>
-              ))}
+            {(() => {
+              const normalizeMon = (value) =>
+                String(value || "")
+                  .normalize("NFD")
+                  .replace(/[\u0300-\u036f]/g, "")
+                  .toLowerCase()
+                  .trim();
+
+              const getSubjects = (row) => {
+                const values = [
+                  ...(Array.isArray(row.monHoc)
+                    ? row.monHoc
+                    : row.monHoc
+                      ? [row.monHoc]
+                      : []),
+                  ...(Array.isArray(row.monDay)
+                    ? row.monDay
+                    : row.monDay
+                      ? [row.monDay]
+                      : []),
+                  ...(Array.isArray(row.mon)
+                    ? row.mon
+                    : row.mon
+                      ? [row.mon]
+                      : []),
+                ];
+
+                return [...new Set(values.map(normalizeMon).filter(Boolean))];
+              };
+
+              const groups = [
+                {
+                  label: "ÂM NHẠC",
+                  icon: "🎵",
+                  match: (s) => s.some((m) => m.includes("am nhac")),
+                },
+                {
+                  label: "MĨ THUẬT",
+                  icon: "🎨",
+                  match: (s) =>
+                    s.some((m) => m.includes("mi thuat") || m.includes("my thuat")),
+                },
+                {
+                  label: "GDTC",
+                  icon: "⚽",
+                  match: (s) =>
+                    s.some(
+                      (m) =>
+                        m === "gdtc" ||
+                        m.includes("giao duc the chat") ||
+                        m.includes("the duc")
+                    ),
+                },
+                {
+                  label: "TIẾNG ANH",
+                  icon: "🌐",
+                  match: (s) => s.some((m) => m.includes("tieng anh")),
+                },
+                {
+                  label: "TIN HỌC",
+                  icon: "💻",
+                  match: (s) => s.some((m) => m.includes("tin hoc")),
+                },
+                {
+                  label: "CÁC MÔN KHÁC",
+                  icon: "📚",
+                  match: () => true,
+                },
+              ];
+
+              const getLastName = (name) =>
+                String(name || "").trim().split(/\s+/).slice(-1)[0];
+
+              const sortedRows = [...rows].sort((a, b) => {
+                const getGroupIndex = (row) => {
+                  const subjects = getSubjects(row);
+                  const index = groups.findIndex(
+                    (group, i) => i < groups.length - 1 && group.match(subjects)
+                  );
+                  return index === -1 ? groups.length - 1 : index;
+                };
+
+                const groupDiff = getGroupIndex(a) - getGroupIndex(b);
+
+                if (groupDiff !== 0) return groupDiff;
+
+                return getLastName(a.hoTen).localeCompare(
+                  getLastName(b.hoTen),
+                  "vi"
+                );
+              });
+
+              const menuItems = [];
+
+              groups.forEach((group, groupIndex) => {
+                const groupRows = sortedRows.filter((row) => {
+                  const subjects = getSubjects(row);
+
+                  if (groupIndex === groups.length - 1) {
+                    return !groups
+                      .slice(0, -1)
+                      .some((g) => g.match(subjects));
+                  }
+
+                  return group.match(subjects);
+                });
+
+                if (groupRows.length === 0) return;
+
+                // Tiêu đề nhóm
+                menuItems.push(
+                  <ListSubheader
+                    key={`header-${group.label}`}
+                    disableSticky
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1,
+                      py: 1,
+                      px: 2,
+                      fontSize: "0.75rem",
+                      fontWeight: 800,
+                      color: "#1769aa",
+                      backgroundColor: "#edf5fc",
+                      py: 0.5,
+                      lineHeight: "28px",
+                      borderBottom: "1px solid #d5e4f2",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <Box component="span" sx={{ fontSize: 16 }}>
+                      {group.icon}
+                    </Box>
+
+                    {group.label}
+
+                    <Box
+                      component="span"
+                      sx={{
+                        ml: "auto",
+                        fontSize: "0.7rem",
+                        fontWeight: 600,
+                        color: "#718096",
+                      }}
+                    >
+                      {groupRows.length}
+                    </Box>
+                  </ListSubheader>
+                );
+
+                // Các giáo viên trong nhóm
+                groupRows.forEach((row) => {
+                  menuItems.push(
+                    <MenuItem
+                      key={`teacher-${row.hoTen}`}
+                      value={row.hoTen}
+                      sx={{
+                        pl: 3,
+                        py: 0.8,
+                        fontSize: "0.875rem",
+                      }}
+                    >
+                      {row.hoTen}
+                    </MenuItem>
+                  );
+                });
+              });
+
+              return menuItems;
+            })()}
           </TextField>
         </Box>
       </Box>
-      <Typography variant="body1" sx={{ minWidth: 120, textAlign: "right", mt: 1 }}>
-        Tổng số tiết: <strong>{tinhTongTiet()}</strong>
+      <Typography
+        variant="body1"
+        sx={{
+          minWidth: 120,
+          textAlign: "right",
+          mt: 1,
+          color: "#000",
+          fontWeight: "bold",
+        }}
+      >
+        Tổng số tiết:{" "}
+        <Box component="span" sx={{ color: "red", fontWeight: "bold" }}>
+          {tinhTongTiet()}
+        </Box>
       </Typography>
     </Grid>
 

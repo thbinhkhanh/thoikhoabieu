@@ -935,7 +935,10 @@ export default function InTKB_GVBM({
                 fontWeight: "bold",
               }}
             >
-              Tổng số tiết: {tinhTongTiet()}
+              Tổng số tiết:{" "}
+              <Box component="span" sx={{ color: "red" }}>
+                {tinhTongTiet()}
+              </Box>
             </Typography>
           </Box>
         </Grid>

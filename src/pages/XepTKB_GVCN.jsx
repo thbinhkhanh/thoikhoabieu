@@ -793,28 +793,29 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
   };
 
   const getTotalSelectedPeriods = () => {
-    let total = 0;
+  let total = 0;
 
-    ["SÁNG", "CHIỀU"].forEach(session => {
-      days.forEach(day => {
-        const row = schedule[session][day] || [];
+  ["SÁNG", "CHIỀU"].forEach((session) => {
+    days.forEach((day) => {
+      const row = schedule[session]?.[day] || [];
 
-        row.forEach(val => {
-          const subject = normalizeSubjectDisplay(val);
-          if (
-            danhSachMonHoc.includes(subject) ||
-            subject === ""
-          ) {
-            if (val && val.trim() !== "") {
-              total += 1;
-            }
-          }
-        });
+      row.forEach((val) => {
+        const rawSubject =
+          typeof val === "object" && val !== null
+            ? val.subject || ""
+            : val;
+
+        const subject = normalizeSubjectDisplay(rawSubject);
+
+        if (subject && danhSachMonHoc.includes(subject)) {
+          total++;
+        }
       });
     });
+  });
 
-    return total;
-  };
+  return total;
+};
 
   // Hàm render 1 ô trong TKB
   const renderCell = (session, day, idx) => {
@@ -890,7 +891,7 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
       <Box sx={{ mt: 2, mb: 3 }}>
         <Typography
           variant="subtitle1"
-          sx={{ fontWeight: "bold", mb: 2 }}
+          sx={{ fontWeight: "bold", mb: 1 }}
         >
           {session}
         </Typography>
@@ -1133,7 +1134,7 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
             item
             sx={{
               width: { xs: "100%", sm: 250 },
-              mt: { xs: 1, sm: 0 }
+              mt: { xs: 1, sm: 0 },
             }}
           >
             <TextField
@@ -1146,6 +1147,26 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
                 textAlign: "center",
               }}
             />
+          </Grid>
+
+          {/* Tổng số tiết GVCN */}
+          <Grid
+            item
+            sx={{
+              ml: "auto",
+              mt: { xs: 1, sm: 0 },
+              textAlign: "right",
+            }}
+          >
+            <Typography
+              variant="subtitle1"
+              sx={{ color: "#000", whiteSpace: "nowrap" }}
+            >
+              Tổng số tiết GVCN:{" "}
+              <Box component="span" sx={{ fontWeight: "bold", color: "red" }}>
+                {getTotalSelectedPeriods()}
+              </Box>
+            </Typography>
           </Grid>
         </Grid>
 

@@ -327,6 +327,50 @@ useEffect(() => {
   const gvChuNhiem = 
     contextRows.find((row) => row.lop.trim() === lop.trim())?.hoTen || "";
 
+  const getTotalSelectedPeriods = () => {
+    let total = 0;
+
+    ["SÁNG", "CHIỀU"].forEach((session) => {
+      days.forEach((day) => {
+        const row = schedule?.[session]?.[day] || [];
+
+        row.forEach((val) => {
+          const subject = String(val || "").trim();
+
+          if (subject) {
+            total++;
+          }
+        });
+      });
+    });
+
+    // Trừ các tiết GVBM đã được ghép vào thời khóa biểu
+    const gvbmData = tkbAllTeachers?.[currentDocId];
+    if (!gvbmData) return total;
+
+    let gvbmTotal = 0;
+
+    Object.values(gvbmData).forEach((gvSchedule) => {
+      days.forEach((day) => {
+        const dayData = gvSchedule?.[day];
+        if (!dayData) return;
+
+        [...(dayData.morning || []), ...(dayData.afternoon || [])].forEach(
+          (slot) => {
+            if (
+              slot?.class === lop &&
+              slot?.subject?.trim()
+            ) {
+              gvbmTotal++;
+            }
+          }
+        );
+      });
+    });
+
+    return total - gvbmTotal;
+  };
+
     // --- Lấy ngày áp dụng chung ---
   useEffect(() => {
     const fetchNgayApDung = async () => {
@@ -605,10 +649,38 @@ useEffect(() => {
               size="small"
               InputProps={{ readOnly: true }}
               sx={{
-                width: "100%", // mobile full width, desktop cố định 250px
+                width: "100%",
                 textAlign: "center",
               }}
             />
+          </Grid>
+
+          {/* Tổng số tiết GVCN */}
+          <Grid
+            item
+            sx={{
+              mt: { xs: 1, sm: 0 },
+              ml: "auto",
+              textAlign: "right",
+            }}
+          >
+            <Typography
+              variant="subtitle1"
+              sx={{
+                color: "#000",
+                fontWeight: "bold",
+                textAlign: "right",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Tổng số tiết GVCN:{" "}
+              <Box
+                component="span"
+                sx={{ fontWeight: "bold", color: "red" }}
+              >
+                {getTotalSelectedPeriods()}
+              </Box>
+            </Typography>
           </Grid>
         </Grid>
 

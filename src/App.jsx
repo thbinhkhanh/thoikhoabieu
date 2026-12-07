@@ -287,6 +287,8 @@ function AppContent({ user, onLogout }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const { setCurrentDocId } = useSchedule();
 
+  
+
   const {
     saveAutoTkb,
     saving: autoSaving,
@@ -303,10 +305,7 @@ function AppContent({ user, onLogout }) {
     localStorage.getItem("activeCommand") || ""
   );
 
-  const [ribbonVisible, setRibbonVisible] = useState(() => {
-    const v = localStorage.getItem("ribbonVisible");
-    return v === null ? true : v === "true";
-  });
+  const [ribbonVisible, setRibbonVisible] = useState(true);
 
   // Tiến trình lưu
   const [saveProgress, setSaveProgress] = useState(0);
@@ -903,7 +902,7 @@ function AppContent({ user, onLogout }) {
           </Menu>
 
           {/* THU GỌN / MỞ RỘNG RIBBON */}
-          <Button
+          {/*<Button
             sx={{
               color: "#fff",
               minWidth: 36,
@@ -922,7 +921,7 @@ function AppContent({ user, onLogout }) {
             ) : (
               <ExpandMoreIcon sx={{ fontSize: 27 }} />
             )}
-          </Button>
+          </Button>*/}
         </Toolbar>
       </AppBar>
 
@@ -1256,12 +1255,27 @@ function AppContent({ user, onLogout }) {
 // APP
 // ============================================================
 
-export default function App() {
-  const [user, setUser] = useState(null);
+// ============================================================
+// APP
+// ============================================================
 
-  useEffect(() => {
-    localStorage.removeItem("tkb_user");
-  }, []);
+export default function App() {
+  // Khôi phục đăng nhập từ localStorage khi mở ứng dụng hoặc F5
+  const [user, setUser] = useState(() => {
+    try {
+      const savedUser = localStorage.getItem("tkb_user");
+
+      if (!savedUser) return null;
+
+      const profile = JSON.parse(savedUser);
+
+      return profile?.username ? profile : null;
+    } catch (error) {
+      console.error("Lỗi đọc thông tin đăng nhập:", error);
+      localStorage.removeItem("tkb_user");
+      return null;
+    }
+  });
 
   // Đăng nhập
   const handleLogin = (profile) => {
