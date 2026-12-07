@@ -523,6 +523,36 @@ const countClassSubjectInDay = (
   return count;
 };
 
+// Đếm tổng số tiết buổi sáng của một lớp trong một ngày
+// Tính chung TẤT CẢ các môn và TẤT CẢ giáo viên.
+const countClassMorningInDay = (
+  tkbData,
+  day,
+  lop
+) => {
+  const targetClass = String(lop || "").trim();
+
+  if (!targetClass) return 0;
+
+  let count = 0;
+
+  for (const gvId of Object.keys(tkbData || {})) {
+    const periods = tkbData?.[gvId]?.[day]?.morning;
+
+    if (!Array.isArray(periods)) continue;
+
+    for (const period of periods) {
+      if (
+        String(period?.class || "").trim() === targetClass
+      ) {
+        count++;
+      }
+    }
+  }
+
+  return count;
+};
+
 // Kiểm tra lớp đã có giáo viên khác dạy đúng ô chưa.
 const isClassSlotOccupied = (
   tkbData,
@@ -592,6 +622,27 @@ const canAssignMissingLesson = (
   }
 
   // Kiểm tra giới hạn số tiết môn học trong ngày
+  // =====================================================
+  // 1. Mỗi lớp tối đa 2 tiết buổi sáng/ngày
+  // Tính chung tất cả môn và tất cả giáo viên.
+  // =====================================================
+
+  if (session === "morning") {
+    const morningCount = countClassMorningInDay(
+      tkbData,
+      day,
+      lop
+    );
+
+    if (morningCount >= 2) {
+      return false;
+    }
+  }
+
+  // =====================================================
+  // 2. Giới hạn số tiết cùng môn trong ngày
+  // =====================================================
+
   const currentCount = countClassSubjectInDay(
     tkbData,
     day,

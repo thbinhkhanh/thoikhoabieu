@@ -1,3 +1,4 @@
+
 import React, { useState } from "react";
 import {
   Box,
@@ -17,30 +18,42 @@ import Banner from "./Banner";
 export default function Home() {
   const navigate = useNavigate();
 
-  // 👉 Menu mới
   const menuList = [
     "NHẬP DANH SÁCH",
     "XẾP THỜI KHÓA BIỂU",
     "IN THỜI KHÓA BIỂU",
     "HỆ THỐNG",
   ];
+
   const imageList = [
     "nhapdanhsach.png",
     "xepthoikhoabieu.png",
     "inthoikhoabieu.png",
     "hethong.png",
   ];
+
   const colorMap = ["#42a5f5", "#66bb6a", "#ffb300", "#ab47bc"];
 
-  const [progress, setProgress] = useState(0);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [message, setMessage] = useState("");
-  const [success, setSuccess] = useState(false);
-  const [showAlert, setShowAlert] = useState(false);
+  const [progress] = useState(0);
+  const [currentIndex] = useState(0);
+  const [message] = useState("");
+  const [success] = useState(false);
+  const [showAlert] = useState(false);
+
+  // Đường dẫn phải trùng với Route trong App.jsx
+  const pathMap = [
+    "/phan-cong/gvcn",
+    "/thoikhoabieu/gvcn",
+    "/inthoikhoabieu/gvcn",
+    "/hethong/thong-tin",
+  ];
 
   const handleClickMenu = (index) => {
-    const pathMap = ["/nhapdanhsach", "/xepthoikhoabieu", "/inthoikhoabieu", "/hethong"];
-    navigate(pathMap[index]);
+    const path = pathMap[index];
+
+    if (path) {
+      navigate(path);
+    }
   };
 
   return (
@@ -55,7 +68,12 @@ export default function Home() {
       <Banner title="QUẢN LÝ THỜI KHÓA BIỂU" />
 
       <Box sx={{ px: 2 }}>
-        <Grid container spacing={3} justifyContent="center" sx={{ mt: 3, mb: 4 }}>
+        <Grid
+          container
+          spacing={3}
+          justifyContent="center"
+          sx={{ mt: 3, mb: 4 }}
+        >
           {menuList.map((label, index) => (
             <Grid item xs={12} sm={6} md={4} key={label}>
               <motion.div
@@ -101,14 +119,20 @@ export default function Home() {
                       variant="h6"
                       fontWeight="600"
                       gutterBottom
-                      sx={{ fontSize: { xs: "1rem", sm: "1.1rem" } }}
+                      sx={{
+                        fontSize: { xs: "1rem", sm: "1.1rem" },
+                      }}
                     >
                       {label}
                     </Typography>
+
                     <Typography
                       variant="body2"
                       color="text.secondary"
-                      sx={{ mb: 1, fontSize: { xs: "0.8rem", sm: "0.9rem" } }}
+                      sx={{
+                        mb: 1,
+                        fontSize: { xs: "0.8rem", sm: "0.9rem" },
+                      }}
                     >
                       Nhấn để vào mục {label}
                     </Typography>
@@ -140,7 +164,10 @@ export default function Home() {
         {message && (
           <Box sx={{ px: 2, mb: 2 }}>
             <Collapse in={showAlert}>
-              <Alert severity={success ? "success" : "error"} sx={{ width: "25%", mx: "auto" }}>
+              <Alert
+                severity={success ? "success" : "error"}
+                sx={{ width: "25%", mx: "auto" }}
+              >
                 {message}
               </Alert>
             </Collapse>
@@ -154,6 +181,7 @@ export default function Home() {
               value={progress}
               sx={{ width: "20%", mx: "auto" }}
             />
+
             <Typography
               variant="caption"
               align="center"
