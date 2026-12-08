@@ -23,31 +23,65 @@ import { db } from "../firebase";
 import { collection, getDocs } from "firebase/firestore";
 import { useSaveAsTkbAllTeachers } from "../utils/saveAsTkbAllTeachers";
 
-// Cache danh sách file dùng chung
-let cachedFiles = null;
-let loadingPromise = null;
+// Cache dùng chung với FileOpenDialog
+const FILE_CACHE_KEY = "tkb_file_names_cache_v1";
 
-const fetchTkbFiles = async () => {
-  if (cachedFiles !== null) {
-    return cachedFiles;
+// Đọc cache tên file
+const getFileCache = () => {
+  try {
+    const cached = localStorage.getItem(FILE_CACHE_KEY);
+
+    if (!cached) return [];
+
+    const parsed = JSON.parse(cached);
+
+    if (!Array.isArray(parsed)) return [];
+
+    const validFiles = parsed
+      .filter(
+        (item) =>
+          item &&
+          typeof item.id === "string" &&
+          item.id.trim() !== ""
+      )
+      .map((item) => ({
+        id: item.id.trim(),
+      }));
+
+    return Array.from(
+      new Map(validFiles.map((file) => [file.id, file])).values()
+    );
+  } catch (error) {
+    console.error("Lỗi đọc cache tên file TKB:", error);
+    return [];
   }
+};
 
-  if (!loadingPromise) {
-    loadingPromise = getDocs(collection(db, "TKB_GVBM"))
-      .then((querySnap) => {
-        cachedFiles = querySnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
+// Lưu cache tên file
+const setFileCache = (files) => {
+  try {
+    const validFiles = files
+      .filter(
+        (file) =>
+          file &&
+          typeof file.id === "string" &&
+          file.id.trim() !== ""
+      )
+      .map((file) => ({
+        id: file.id.trim(),
+      }));
 
-        return cachedFiles;
-      })
-      .finally(() => {
-        loadingPromise = null;
-      });
+    const uniqueFiles = Array.from(
+      new Map(validFiles.map((file) => [file.id, file])).values()
+    );
+
+    localStorage.setItem(
+      FILE_CACHE_KEY,
+      JSON.stringify(uniqueFiles)
+    );
+  } catch (error) {
+    console.error("Lỗi lưu cache tên file TKB:", error);
   }
-
-  return loadingPromise;
 };
 
 export default function SaveDialog({
@@ -58,29 +92,42 @@ export default function SaveDialog({
   setDocName,
   handlers,
 }) {
-  const [files, setFiles] = useState(cachedFiles || []);
+  const [files, setFiles] = useState(() => getFileCache());
   const [loadingFiles, setLoadingFiles] = useState(false);
 
   const { saveAsTkbAllTeachers } = useSaveAsTkbAllTeachers();
   const inputRef = useRef(null);
 
-  // Tải danh sách file: chỉ tải lần đầu
+  // Tải danh sách file từ Firestore và cập nhật cache
   useEffect(() => {
-    if (!open || cachedFiles !== null) return;
+    if (!open) return;
 
     let active = true;
+
+    // Hiển thị cache ngay khi mở dialog
+    setFiles(getFileCache());
 
     const fetchFiles = async () => {
       setLoadingFiles(true);
 
       try {
-        const result = await fetchTkbFiles();
+        const querySnap = await getDocs(
+          collection(db, "TKB_GVBM")
+        );
+
+        const freshFiles = querySnap.docs.map((item) => ({
+          id: item.id,
+        }));
 
         if (active) {
-          setFiles(result);
+          setFiles(freshFiles);
+          setFileCache(freshFiles);
         }
       } catch (error) {
-        console.error("❌ Lỗi khi tải danh sách file:", error);
+        console.error(
+          "❌ Lỗi khi tải danh sách file:",
+          error
+        );
       } finally {
         if (active) {
           setLoadingFiles(false);
@@ -95,13 +142,6 @@ export default function SaveDialog({
     };
   }, [open]);
 
-  // Sử dụng cache ngay khi mở Dialog
-  useEffect(() => {
-    if (open && cachedFiles !== null) {
-      setFiles(cachedFiles);
-    }
-  }, [open]);
-
   // Focus ô nhập tên
   useEffect(() => {
     if (open && inputRef.current) {
@@ -114,6 +154,25 @@ export default function SaveDialog({
     if (!docName.trim()) return;
 
     const safeDocId = docName.trim().replace(/\//g, "-");
+
+    // Chỉ cập nhật cache khi Lưu với tên mới
+    const isSaveAs = saveMode !== "save";
+
+    if (isSaveAs) {
+      const currentFiles = getFileCache();
+
+      // Đưa tên file mới lên đầu, không tạo tên trùng
+      const updatedFiles = [
+        { id: safeDocId },
+        ...currentFiles.filter(
+          (file) => file.id !== safeDocId
+        ),
+      ];
+
+      // Cập nhật localStorage và giao diện
+      setFileCache(updatedFiles);
+      setFiles(updatedFiles);
+    }
 
     // Đóng Dialog ngay
     onClose();
@@ -161,6 +220,10 @@ export default function SaveDialog({
         sx: {
           borderRadius: 3,
           boxShadow: 8,
+          height: "auto",
+          maxHeight: "80vh",
+          display: "flex",
+          flexDirection: "column",
         },
       }}
     >
@@ -175,6 +238,7 @@ export default function SaveDialog({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexShrink: 0,
         }}
       >
         <Typography
@@ -184,7 +248,9 @@ export default function SaveDialog({
             fontSize: "1rem",
           }}
         >
-          {saveMode === "save" ? "💾 Lưu" : "💾 Lưu với tên mới"}
+          {saveMode === "save"
+            ? "💾 Lưu"
+            : "💾 Lưu với tên mới"}
         </Typography>
 
         <IconButton
@@ -202,7 +268,14 @@ export default function SaveDialog({
         </IconButton>
       </DialogTitle>
 
-      <DialogContent sx={{ mt: 1.5 }}>
+      <DialogContent
+        sx={{
+          mt: 1.5,
+          overflowY: "auto",
+          flex: "1 1 auto",
+          minHeight: 0,
+        }}
+      >
         <Typography
           variant="subtitle2"
           sx={{
@@ -216,7 +289,7 @@ export default function SaveDialog({
         <List
           dense
           sx={{
-            maxHeight: 180,
+            height: 180,
             minHeight: 60,
             overflowY: "auto",
             border: "1px solid #e0e0e0",
@@ -224,22 +297,7 @@ export default function SaveDialog({
             mb: 2,
           }}
         >
-          {loadingFiles ? (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 1,
-                py: 2,
-              }}
-            >
-              <CircularProgress size={18} />
-              <Typography variant="body2" color="text.secondary">
-                Đang tải danh sách file...
-              </Typography>
-            </Box>
-          ) : files.length > 0 ? (
+          {files.length > 0 ? (
             files.map((f) => (
               <ListItem key={f.id} disablePadding>
                 <ListItemButton
@@ -263,6 +321,24 @@ export default function SaveDialog({
                 </ListItemButton>
               </ListItem>
             ))
+          ) : loadingFiles ? (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 1,
+                py: 2,
+              }}
+            >
+              <CircularProgress size={18} />
+              <Typography
+                variant="body2"
+                color="text.secondary"
+              >
+                Đang tải danh sách file...
+              </Typography>
+            </Box>
           ) : (
             <Typography
               variant="body2"
@@ -296,6 +372,7 @@ export default function SaveDialog({
           gap: 1.5,
           px: 3,
           pb: 2,
+          flexShrink: 0,
         }}
       >
         <Button

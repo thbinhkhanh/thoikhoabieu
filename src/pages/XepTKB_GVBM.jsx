@@ -61,6 +61,7 @@ const convertHoTenToId = (hoTen) => {
 const noop = () => {};
 
 export default function XepTKB_GVBM({
+  user,
   setSaveHandler,
   setSaveAsHandler,
   saving,
@@ -68,6 +69,7 @@ export default function XepTKB_GVBM({
   setSaving,
   setProgress,
 }) {
+  const isAdmin = user?.role === "admin";
   const { contextRows, setContextRows } = useGVBM();
   const {
     tkbAllTeachers,
@@ -911,7 +913,7 @@ const handleSaveAsTKB_GVBM = useCallback(
     }
   };
 
-
+  //KIỂM TRA XUNG ĐỘT TKB
   const handleCheckSchedule = async () => {
     if (!currentDocId) {
       alert("Vui lòng chọn thời khóa biểu!");
@@ -920,16 +922,33 @@ const handleSaveAsTKB_GVBM = useCallback(
 
     try {
       // 1. Lấy dữ liệu thời khóa biểu
-      const scheduleRef = doc(db, "TKB_GVBM", currentDocId);
-      const scheduleSnap = await getDoc(scheduleRef);
+      let tkb = {};
 
-      if (!scheduleSnap.exists()) {
-        alert("Không tìm thấy thời khóa biểu!");
-        return;
+      if (currentDocId === "TKB chưa lưu") {
+        // TKB vừa xếp tự động: lấy từ ScheduleContext
+        tkb = tkbAllTeachers?.[currentDocId] || {};
+
+        if (Object.keys(tkb).length === 0) {
+          alert("Không tìm thấy dữ liệu thời khóa biểu vừa xếp!");
+          return;
+        }
+
+        console.log("🔍 Kiểm tra TKB chưa lưu:", tkb);
+      } else {
+        // TKB đã lưu: lấy từ Firestore
+        const scheduleRef = doc(db, "TKB_GVBM", currentDocId);
+        const scheduleSnap = await getDoc(scheduleRef);
+
+        if (!scheduleSnap.exists()) {
+          alert("Không tìm thấy thời khóa biểu!");
+          return;
+        }
+
+        const documentData = scheduleSnap.data();
+        tkb = documentData?.tkb || {};
+
+        console.log("🔍 Kiểm tra TKB từ Firestore:", tkb);
       }
-
-      const documentData = scheduleSnap.data();
-      const tkb = documentData?.tkb || {};
 
       // 2. Lấy danh sách giáo viên được phân công
       const phanCongSnapshot = await getDocs(
@@ -941,7 +960,6 @@ const handleSaveAsTKB_GVBM = useCallback(
           .filter((item) => {
             const data = item.data();
 
-            // Chỉ lấy giáo viên có dữ liệu phân công thực tế
             return (
               data &&
               data.phanCong &&
@@ -956,7 +974,6 @@ const handleSaveAsTKB_GVBM = useCallback(
       const errorsMap = {};
 
       for (const gvId of Object.keys(tkb)) {
-        // Chỉ kiểm tra giáo viên có trong danh sách phân công
         if (!allowedTeacherIds.has(gvId)) continue;
 
         const gvData = tkb[gvId];
@@ -980,7 +997,12 @@ const handleSaveAsTKB_GVBM = useCallback(
 
               const lop = String(tiet.class).trim();
               const mon = String(tiet.subject || "?").trim();
-              const periodNumber = Number(tiet.period);
+
+              // Ưu tiên tiết được lưu trong dữ liệu,
+              // nếu chưa có thì sử dụng vị trí trong mảng
+              const periodNumber = Number(tiet.period) || (
+                session === "morning" ? idx + 1 : idx + 5
+              );
 
               if (
                 !lop ||
@@ -1012,7 +1034,6 @@ const handleSaveAsTKB_GVBM = useCallback(
       for (const key in errorsMap) {
         const arr = errorsMap[key];
 
-        // Không tính trùng nếu chỉ có một giáo viên
         if (arr.length <= 1) continue;
 
         const [day, session, periodNumber, lop] = key.split("|");
@@ -1044,6 +1065,7 @@ const handleSaveAsTKB_GVBM = useCallback(
       alert("Không thể kiểm tra thời khóa biểu. Vui lòng thử lại!");
     }
   };
+
 
 
   // Hàm chuyển gvId thành tên có dấu
@@ -1258,7 +1280,12 @@ const handleSaveAsTKB_GVBM = useCallback(
     .filter((item, i, arr) => arr.findIndex(x => x.value === item.value) === i);
 
   return (
-    <Box sx={{ mt: 2, mb: 3 }}>
+    <Box
+      sx={{
+        mt: session === "SÁNG" ? 4 : 2,
+        mb: 3,
+      }}
+    >
       <Typography variant="subtitle1" sx={{ fontWeight: "bold", mb: 2 }}>
         {session}
       </Typography>
@@ -1541,7 +1568,7 @@ return (
   <Paper
     elevation={4}
     sx={{
-      maxWidth: 750,
+      maxWidth: 800,
       mx: "auto",
       p: 3,
       borderRadius: 3,
@@ -1559,31 +1586,31 @@ return (
         gap: 0.5,
       }}
     >
-      <Tooltip title="Lưu thời khóa biểu">
-        <IconButton
-          onClick={handleSaveTKB_GVBM}
-          sx={{ color: "black" }}
-          size="small"
-        >
-          <SaveIcon />
-        </IconButton>
-      </Tooltip>
-
-      <Tooltip title="Import thời khóa biểu từ Excel">
-        <IconButton
-          component="label"
-          sx={{ color: "#1976d2" }}
-          size="small"
-        >
-          <UploadFileIcon />
-          <input
-            type="file"
-            hidden
-            accept=".xlsx,.xls"
-            onChange={handleImportExcel}
-          />
-        </IconButton>
-      </Tooltip>
+      {isAdmin && (
+        <Tooltip title="Import thời khóa biểu từ Excel">
+          <IconButton
+            color="primary"
+            component="label"
+            disabled={loading}
+            sx={{
+              bgcolor: "#1976d2",
+              color: "#fff",
+              "&:hover": {
+                bgcolor: "#115293",
+              },
+            }}
+            size="small"
+          >
+            <UploadFileIcon />
+            <input
+              type="file"
+              hidden
+              accept=".xlsx,.xls"
+              onChange={handleImportExcel}
+            />
+          </IconButton>
+        </Tooltip>
+      )}
     </Box>
 
     <Typography

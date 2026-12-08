@@ -793,32 +793,10 @@ const handleAutoSchedule = async () => {
   await fakeProgress(0, 40);
 
 
-  // 🚀 Xếp lịch theo các hàm đã tách
+  // 🚀 Giai đoạn 1: Xếp các môn chính
+  await fakeProgress(0, 40);
 
-  // GV thỉnh giảng
-  const gvThinhGiang = teachers.filter(gv => gv.thinhGiang);
-  scheduleTiengAnh_TG({
-    gvList: gvThinhGiang,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    days
-  });
-
-  await scheduleCongNghe({
-    gvList: highLoadGVs,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    tinHocSlots,
-    days
-    
-  });
-
+  // 1. Xếp Tin học trước
   await scheduleTinHoc({
     gvList: highLoadGVs,
     newTkb,
@@ -830,7 +808,19 @@ const handleAutoSchedule = async () => {
     days
   });
 
-  // 🔧 Tối ưu tiết Tin học sau khi xếp xong
+  // 2. Xếp Công nghệ
+  await scheduleCongNghe({
+    gvList: highLoadGVs,
+    newTkb,
+    globalSchedule,
+    phanCongGVs,
+    assignments,
+    gvSummary,
+    tinHocSlots,
+    days
+  });
+
+  // 3. Tối ưu tiết Tin học
   optimizeTinHocSchedule({
     gvList: teachers,
     newTkb,
@@ -838,6 +828,20 @@ const handleAutoSchedule = async () => {
     days
   });
 
+  // 4. Xếp Tiếng Anh thỉnh giảng
+  const gvThinhGiang = teachers.filter(gv => gv.thinhGiang);
+
+  scheduleTiengAnh_TG({
+    gvList: gvThinhGiang,
+    newTkb,
+    globalSchedule,
+    phanCongGVs,
+    assignments,
+    gvSummary,
+    days
+  });
+
+  // 5. Xếp Tiếng Anh
   await scheduleTiengAnh({
     gvList: highLoadGVs,
     newTkb,
@@ -848,10 +852,10 @@ const handleAutoSchedule = async () => {
     days
   });
 
-  // ✅ Gộp danh sách giáo viên để tối ưu
+  // Gộp danh sách giáo viên, giữ nguyên thứ tự hiện tại
   const gvList = [...highLoadGVs, ...lowLoadGVs];
 
-  // 🔧 Bổ sung tiết còn thiếu sau cùng
+  // 6. Bổ sung tiết còn thiếu
   finalFillMissingPeriods({
     gvList,
     newTkb,
@@ -861,7 +865,7 @@ const handleAutoSchedule = async () => {
     days
   });
 
-  // 🧠 Các bước tối ưu tiếp theo (nếu cần)
+  // 7. Xử lý và tối ưu Tiếng Anh
   resolveMissingTiengAnh({
     newTkb,
     gvList,
@@ -877,166 +881,6 @@ const handleAutoSchedule = async () => {
     assignments,
     days
   });
-
-  // 🚀 Giai đoạn 2: Xử lý các môn nhẹ tải (Âm nhạc, Mĩ thuật, GDTC, Đạo đức, Đọc sách)
-  await fakeProgress(41, 70);
-
-    // 🔁 Xếp cho nhóm giáo viên tải cao trước
-  await scheduleMiThuat({
-    gvList: highLoadGVs,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    days
-  });
-
-  // 🔧 Bổ sung tiết còn thiếu sau cùng
-  finalFillMissingPeriods_MiThuat({
-    gvList,
-    newTkb,
-    globalSchedule,
-    assignments,
-    gvSummary,
-    days
-  });
-
-  // 🧠 Các bước tối ưu tiếp theo
-  resolveMissingMiThuat({
-    newTkb,
-    gvList,
-    gvSummary,
-    assignments,
-    globalSchedule,
-    days
-  });
-
-  optimizeFullMiThuatSchedule({
-    newTkb,
-    gvList,
-    assignments,
-    days,
-    gvSummary,
-    globalSchedule
-  });
-
-    await scheduleAmNhac({
-      gvList: highLoadGVs,
-      newTkb,
-      globalSchedule,
-      phanCongGVs,
-      assignments,
-      gvSummary,
-      days
-    });
-
-  // 🔧 Bổ sung tiết còn thiếu sau cùng
-  finalFillMissingPeriods_AmNhac({
-    gvList,
-    newTkb,
-    globalSchedule,
-    assignments,
-    gvSummary,
-    days
-  });
-
-  // 🧠 Các bước tối ưu tiếp theo
-  resolveMissingAmNhac({
-    newTkb,
-    gvList,
-    gvSummary,
-    assignments,
-    globalSchedule,
-    days
-  });
-
-  finalFillMissingPeriods_AmNhac({
-    newTkb,
-    gvList,
-    assignments,
-    days,
-    gvSummary,
-    globalSchedule
-  });
-
-  await scheduleGDTC({
-    gvList: highLoadGVs,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    days
-  });
-
-  finalFillMissingPeriods_GDTC({
-    gvList,
-    newTkb,
-    globalSchedule,
-    assignments,
-    gvSummary,
-    days
-  });
-
-  // 🧠 Các bước tối ưu tiếp theo
-  resolveMissingGDTC({
-    newTkb,
-    gvList,
-    gvSummary,
-    assignments,
-    globalSchedule,
-    days
-  });
-
-  finalFillMissingPeriods_GDTC({
-    newTkb,
-    gvList,
-    assignments,
-    days,
-    gvSummary,
-    globalSchedule
-  });
-
-  await scheduleGDTC2({
-    gvList: lowLoadGVs,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    days
-  })
-
-  await scheduleDaoDuc({
-    gvList: lowLoadGVs,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    days
-  })
-
-  await scheduleAmNhac_BGH({
-    gvList: lowLoadGVs,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    days
-  })
-
-  await scheduleDocSach({
-    gvList: lowLoadGVs,
-    newTkb,
-    globalSchedule,
-    phanCongGVs,
-    assignments,
-    gvSummary,
-    days
-  })
 
   // 🚀 Giai đoạn 3: Tối ưu hoán đổi & xử lý xung đột
   await fakeProgress(71, 90);

@@ -750,47 +750,67 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
 
   //Import từ mẫu mới (Online)
   const handleImportExcel = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const file = e.target.files?.[0];
+  if (!file) return;
 
-    if (!currentDocId) {
-      alert("Chưa chọn document để lưu!");
-      return;
+  if (!currentDocId) {
+    alert("Chưa chọn document để lưu!");
+    return;
+  }
+
+  try {
+    setImporting(true);
+    setImportProgress(0);
+    setImportClass("");
+
+    const { newSchedules } = await importTKB_GVCN_ALL({
+      file,
+      db,
+      currentDocId,
+      existingSchedules: allSchedules,
+      onProgress: ({ progress, lopName }) => {
+        setImportProgress(progress);
+        setImportClass(lopName);
+      },
+    });
+
+    // Cập nhật dữ liệu toàn bộ các lớp
+    setAllSchedules(newSchedules);
+    setContextSchedule(newSchedules);
+
+    // Cập nhật ngay thời khóa biểu của lớp đang chọn
+    if (newSchedules?.[lop]) {
+      const finalSchedule = getGVBMFromContext(
+        newSchedules[lop],
+        lop,
+        currentDocId,
+        tkbAllTeachers
+      );
+
+      setSchedule(finalSchedule);
     }
 
+    setImportProgress(100);
+
+    console.log("✅ Import TKB GVCN thành công:", newSchedules);
+  } catch (err) {
+    console.error("❌ Lỗi import Excel:", err);
+    alert(
+      err.message ||
+        "Import thất bại. Xem console để biết chi tiết."
+    );
+  } finally {
     try {
-      setImporting(true);
+      e.target.value = null;
+    } catch {}
+
+    setTimeout(() => {
+      setImporting(false);
       setImportProgress(0);
       setImportClass("");
-
-      const { newSchedules } = await importTKB_GVCN_ALL({
-        file,
-        db,
-        currentDocId,
-        existingSchedules: allSchedules,
-        onProgress: ({ progress, lopName }) => {
-          setImportProgress(progress);
-          setImportClass(lopName);
-        },
-      });
-
-      setAllSchedules(newSchedules);
-      setImportProgress(100);
-    } catch (err) {
-      console.error("❌ Lỗi import Excel:", err);
-      alert(err.message || "Import thất bại. Xem console để biết chi tiết.");
-    } finally {
-      try {
-        e.target.value = null;
-      } catch {}
-
-      setTimeout(() => {
-        setImporting(false);
-        setImportProgress(0);
-        setImportClass("");
-      }, 1000);
-    }
-  };
+    }, 1000);
+  }
+};
 
   const getTotalSelectedPeriods = () => {
   let total = 0;
@@ -891,7 +911,10 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
       <Box sx={{ mt: 2, mb: 3 }}>
         <Typography
           variant="subtitle1"
-          sx={{ fontWeight: "bold", mb: 1 }}
+          sx={{
+            fontWeight: "bold",
+            mb: 2,
+          }}
         >
           {session}
         </Typography>
@@ -1046,19 +1069,32 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
           onChange={handleImportExcel}
         />
 
+        {/* Nút Import Excel */}
         <Tooltip title="Nhập TKB GVCN từ Excel">
           <IconButton
+            color="primary"
             component="label"
-            htmlFor="import-excel-input"
+            disabled={importing}
             sx={{
               position: "absolute",
               top: 8,
               left: 8,
-              color: "#388e3c"
+              bgcolor: "#1976d2",
+              color: "#fff",
+              "&:hover": {
+                bgcolor: "#115293",
+              },
             }}
             size="small"
           >
-            <UploadFileIcon sx={{ color: "#388e3c" }} />
+            <UploadFileIcon />
+
+            <input
+              type="file"
+              hidden
+              accept=".xlsx,.xls"
+              onChange={handleImportExcel}
+            />
           </IconButton>
         </Tooltip>
 
@@ -1160,7 +1196,11 @@ export default function XepTKB_GVCN({ setSaveHandler }) {
           >
             <Typography
               variant="subtitle1"
-              sx={{ color: "#000", whiteSpace: "nowrap" }}
+              sx={{
+                color: "#000",
+                whiteSpace: "nowrap",
+                fontWeight: "bold",
+              }}
             >
               Tổng số tiết GVCN:{" "}
               <Box component="span" sx={{ fontWeight: "bold", color: "red" }}>

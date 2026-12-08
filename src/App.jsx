@@ -1167,6 +1167,7 @@ function AppContent({ user, onLogout }) {
             element={
               <XepTKB_GVBM
                 key={refreshKey}
+                user={user}
                 setSaveHandler={setGvbmSaveHandler}
                 setSaveAsHandler={setGvbmSaveAsHandler}
                 setSaving={setIsSaving}

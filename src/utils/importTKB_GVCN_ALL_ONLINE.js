@@ -1,7 +1,3 @@
-// =========================================================
-// IMPORT EXCEL - TKB GVCN TOÀN TRƯỜNG
-// Quét động, không phụ thuộc số dòng cố định
-// =========================================================
 
 import ExcelJS from "exceljs";
 import { doc, setDoc } from "firebase/firestore";
@@ -61,7 +57,9 @@ const getRowTexts = (row) => {
   const result = [];
 
   for (let c = 1; c <= 8; c++) {
-    result.push(getCellText(row.getCell(c).value).trim());
+    result.push(
+      getCellText(row.getCell(c).value).trim()
+    );
   }
 
   return result;
@@ -84,29 +82,44 @@ const isTeacherRow = (row) => {
 // =========================================================
 
 const getClassName = (row) => {
-  const rowText = normalizeText(getRowTexts(row).join(" "));
+  const rowText = normalizeText(
+    getRowTexts(row).join(" ")
+  );
 
-  const match = rowText.match(/LOP\s*:\s*([A-Z0-9._-]+)/);
+  const match = rowText.match(
+    /LOP\s*:\s*([A-Z0-9._-]+)/
+  );
 
   return match ? match[1] : "";
 };
 
 // =========================================================
 // NHẬN DIỆN DÒNG TIÊU ĐỀ BẢNG
+// Cấu trúc xuất: A = BUỔI, B = TIẾT, C = THỜI GIAN,
+// D -> H = THỨ 2 -> THỨ 6
 // =========================================================
 
 const isHeaderRow = (row, weekdays) => {
   if (!row) return false;
 
-  // Cột D -> H là Thứ 2 -> Thứ 6
+  const colA = normalizeText(row.getCell(1).value);
+  const colB = normalizeText(row.getCell(2).value);
+  const colC = normalizeText(row.getCell(3).value);
+
+  if (
+    colA !== "BUOI" ||
+    colB !== "TIET" ||
+    colC !== "THOI GIAN"
+  ) {
+    return false;
+  }
+
   return weekdays.every((day, idx) => {
     const actual = normalizeText(
       row.getCell(4 + idx).value
     );
 
-    const expected = normalizeText(day);
-
-    return actual === expected;
+    return actual === normalizeText(day);
   });
 };
 
@@ -126,28 +139,47 @@ const isSkipRow = (row) => {
 };
 
 // =========================================================
-// LẤY SỐ TIẾT TỪ CỘT A HOẶC B
+// NHẬN DIỆN BUỔI HỌC TỪ CỘT A
 // =========================================================
 
-const getPeriodNumber = (row, isAfternoon) => {
-  const colA = normalizeText(row.getCell(1).value);
-  const colB = normalizeText(row.getCell(2).value);
+const getSession = (row) => {
+  const colA = normalizeText(
+    row.getCell(1).value
+  );
 
-  // Thông thường tiết nằm ở cột A
-  let match = colA.match(/^TIET\s*(\d+)/);
+  if (colA === "SANG") return "SÁNG";
+
+  if (colA === "CHIEU") return "CHIỀU";
+
+  return "";
+};
+
+// =========================================================
+// LẤY SỐ TIẾT TỪ CỘT B
+// Hỗ trợ cả trường hợp số tiết nằm ở cột A
+// =========================================================
+
+const getPeriodNumber = (row) => {
+  const colA = normalizeText(
+    row.getCell(1).value
+  );
+
+  const colB = normalizeText(
+    row.getCell(2).value
+  );
+
+  // Theo file xuất: cột B chứa Tiết 1, Tiết 2...
+  let match = colB.match(/^TIET\s*(\d+)/);
 
   if (match) {
     return Number(match[1]);
   }
 
-  // Tiết đầu tiên buổi chiều có thể nằm ở cột B
-  // do cột A đang ghi CHIỀU
-  if (isAfternoon) {
-    match = colB.match(/^TIET\s*(\d+)/);
+  // Hỗ trợ thêm trường hợp tiết nằm ở cột A
+  match = colA.match(/^TIET\s*(\d+)/);
 
-    if (match) {
-      return Number(match[1]);
-    }
+  if (match) {
+    return Number(match[1]);
   }
 
   return 0;
@@ -164,6 +196,47 @@ const cleanSubjectCell = (value) => {
     .trim();
 
   return normalizeSubjectName(cleaned);
+};
+
+// =========================================================
+// KHỞI TẠO DỮ LIỆU TKB
+// =========================================================
+
+const createEmptySchedule = (
+  weekdays,
+  tietSang,
+  tietChieu
+) => {
+  const schedule = {
+    SÁNG: {},
+    CHIỀU: {},
+  };
+
+  weekdays.forEach((day) => {
+    schedule.SÁNG[day] = Array(tietSang).fill("");
+    schedule.CHIỀU[day] = Array(tietChieu).fill("");
+  });
+
+  return schedule;
+};
+
+// =========================================================
+// MỞ RỘNG MẢNG NẾU CÓ THÊM TIẾT
+// =========================================================
+
+const ensurePeriodLength = (
+  schedule,
+  session,
+  weekdays,
+  periodNumber
+) => {
+  weekdays.forEach((day) => {
+    const arr = schedule[session][day];
+
+    while (arr.length < periodNumber) {
+      arr.push("");
+    }
+  });
 };
 
 // =========================================================
@@ -204,11 +277,14 @@ export const importTKB_GVCN_ALL = async ({
     workbook.worksheets[0];
 
   if (!ws) {
-    throw new Error("Không tìm thấy worksheet trong file Excel");
+    throw new Error(
+      "Không tìm thấy worksheet trong file Excel"
+    );
   }
 
   // -------------------------------------------------------
   // 2. TÌM TOÀN BỘ DÒNG GVCN
+  // Không dùng offset hoặc bước nhảy dòng
   // -------------------------------------------------------
 
   const teacherRows = [];
@@ -224,7 +300,9 @@ export const importTKB_GVCN_ALL = async ({
   const totalBlocks = teacherRows.length;
 
   if (totalBlocks === 0) {
-    throw new Error("Không tìm thấy dòng GVCN trong file Excel!");
+    throw new Error(
+      "Không tìm thấy dòng GVCN trong file Excel!"
+    );
   }
 
   // -------------------------------------------------------
@@ -241,9 +319,15 @@ export const importTKB_GVCN_ALL = async ({
   // 4. DUYỆT TỪNG GIÁO VIÊN
   // -------------------------------------------------------
 
-  for (let index = 0; index < teacherRows.length; index++) {
+  for (
+    let index = 0;
+    index < teacherRows.length;
+    index++
+  ) {
     const teacherStart = teacherRows[index];
 
+    // Dòng GVCN tiếp theo xác định điểm kết thúc.
+    // Không phụ thuộc số dòng của giáo viên trước đó.
     const teacherEnd =
       index < teacherRows.length - 1
         ? teacherRows[index + 1] - 1
@@ -261,7 +345,7 @@ export const importTKB_GVCN_ALL = async ({
     }
 
     // -----------------------------------------------------
-    // 5. TÌM DÒNG TIÊU ĐỀ CỦA BẢNG TKB
+    // 5. TÌM DÒNG TIÊU ĐỀ BẢNG TKB
     // -----------------------------------------------------
 
     let headerRow = 0;
@@ -287,21 +371,14 @@ export const importTKB_GVCN_ALL = async ({
     // 6. KHỞI TẠO DỮ LIỆU TKB
     // -----------------------------------------------------
 
-    const scheduleFromExcel = {
-      SÁNG: {},
-      CHIỀU: {},
-    };
-
-    weekdays.forEach((day) => {
-      scheduleFromExcel.SÁNG[day] =
-        Array(tietSang).fill("");
-
-      scheduleFromExcel.CHIỀU[day] =
-        Array(tietChieu).fill("");
-    });
+    const scheduleFromExcel = createEmptySchedule(
+      weekdays,
+      tietSang,
+      tietChieu
+    );
 
     // -----------------------------------------------------
-    // 7. QUÉT CÁC DÒNG SAU TIÊU ĐỀ
+    // 7. QUÉT TỪNG DÒNG SAU TIÊU ĐỀ
     // -----------------------------------------------------
 
     let currentSession = "";
@@ -313,20 +390,13 @@ export const importTKB_GVCN_ALL = async ({
     ) {
       const row = ws.getRow(r);
 
-      const colA = normalizeText(row.getCell(1).value);
+      // Nhận diện buổi từ cột A.
+      // Cột A được gộp dọc nên các dòng tiếp theo
+      // vẫn thuộc buổi hiện tại.
+      const detectedSession = getSession(row);
 
-      // Nhận diện buổi sáng
-      if (colA === "SANG") {
-        currentSession = "SÁNG";
-        continue;
-      }
-
-      // Nhận diện buổi chiều
-      if (colA === "CHIEU") {
-        currentSession = "CHIỀU";
-
-        // Không continue ở đây vì dòng CHIỀU
-        // có thể đồng thời chứa Tiết 1 ở cột B.
+      if (detectedSession) {
+        currentSession = detectedSession;
       }
 
       if (!currentSession) continue;
@@ -334,25 +404,22 @@ export const importTKB_GVCN_ALL = async ({
       // Bỏ qua dòng trống, ra chơi, truy bài
       if (isSkipRow(row)) continue;
 
-      // Bỏ qua dòng không có số tiết
-      const periodNumber = getPeriodNumber(
-        row,
-        currentSession === "CHIỀU"
-      );
+      // Lấy số tiết từ cột B
+      const periodNumber = getPeriodNumber(row);
 
       if (!periodNumber) continue;
 
-      const maxPeriod =
-        currentSession === "SÁNG"
-          ? tietSang
-          : tietChieu;
-
-      if (periodNumber < 1 || periodNumber > maxPeriod) {
-        continue;
-      }
+      // Mở rộng mảng nếu Excel có thêm tiết
+      ensurePeriodLength(
+        scheduleFromExcel,
+        currentSession,
+        weekdays,
+        periodNumber
+      );
 
       // ---------------------------------------------------
       // 8. ĐỌC MÔN HỌC THEO THỨ
+      // D -> H tương ứng Thứ 2 -> Thứ 6
       // ---------------------------------------------------
 
       weekdays.forEach((day, idx) => {
